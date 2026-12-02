@@ -93,6 +93,76 @@ def test_nominations_to_defense():
     assert g.phase == "defense"
 
 
+def test_start_vote_rejects_an_unfinished_nomination_round():
+    """询问尚未结束时不能提前开始投票。"""
+    g = rigged(["imp", "poisoner", "chef", "empath", "washerwoman", "monk", "soldier"], "tb")
+    g.dawn()
+    g.open_nominations()
+    players = list(g.seated())
+    g.nominate(players[0].id, players[1].id)
+    with pytest.raises(GameError, match="现在不能开始投票"):
+        g.start_vote()
+
+
+def test_all_defenses_finish_before_separate_votes_in_nomination_order():
+    """三笔提名统一辩护后，才按提名顺序逐笔投票，且不再穿插辩护。"""
+    g = rigged(["imp", "poisoner", "chef", "empath", "washerwoman", "monk", "soldier"], "tb")
+    g.dawn()
+    players = list(g.seated())
+    players[3].alive = False
+    living = [p for p in players if g.living(p)]
+    nominations = [(players[0], players[1]), (players[2], players[3]), (players[4], players[5])]
+    planned = {nominator.id: nominee for nominator, nominee in nominations}
+
+    g.open_nominations()
+    asked_order = []
+    while g.asked() is not None:
+        asked = g.p(g.asked())
+        asked_order.append(asked.id)
+        if asked.id in planned:
+            g.nominate(asked.id, planned[asked.id].id)
+        else:
+            g.pass_nomination(asked.id)
+        if len(asked_order) < len(living):
+            assert g.phase == "nominations", "所有人回答之前不能进入辩护或投票"
+        else:
+            assert g.phase == "defense", "最后一人回答后才应进入统一辩护"
+
+    assert asked_order == [p.id for p in living], "询问必须按座位顺序并跳过死者"
+    expected_queue = [(n.id, t.id) for n, t in nominations]
+    assert [(n["nominator"], n["nominee"]) for n in g.nom_queue] == expected_queue
+    assert g.phase == "defense"
+
+    # 三笔辩护依次结束；第三次 advance 才进入第一笔投票。
+    for index, (nominator, nominee) in enumerate(nominations):
+        assert g.phase == "defense"
+        assert g.current_nom["nominee"] == nominee.id
+        assert g.view_for(nominator.id)["day"]["current"]["auto"] is True
+        g.advance()
+        if index < 2:
+            assert g.phase == "defense", "全部辩护完成前不能开始任何一笔投票"
+            assert g.current_nom["nominee"] == nominations[index + 1][1].id
+
+    assert g.phase == "vote"
+    assert g.current_nom["nominee"] == nominations[0][1].id
+    for index, (nominator, nominee) in enumerate(nominations):
+        assert g.phase == "vote"
+        assert g.current_nom["nominee"] == nominee.id
+        assert g.current_nom["votes"][nominator.id] is True, "提名者必须自动投赞成票"
+        assert g.view_for(nominator.id)["day"]["current"]["auto"] is True
+        current = g.current_nom
+        for p in g.seated():
+            if g.current_nom is not current:
+                break
+            if g.can_vote(p) and p.id not in current["votes"]:
+                g.vote(p.id, False)
+        assert g.current_nom is not current, "最后一名可投票玩家应自动关票"
+        if index < 2:
+            assert g.phase == "vote", "后续投票之间不能重新进入辩护"
+            assert g.current_nom["nominee"] == nominations[index + 1][1].id
+    assert g.phase == "night"
+
+
 def test_defense_to_vote():
     """所有辩护完成后，start_vote() 从 defense 进入 vote。"""
     g = rigged(["imp", "poisoner", "chef", "empath", "washerwoman", "monk", "soldier"], "tb")

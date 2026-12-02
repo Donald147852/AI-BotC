@@ -11,6 +11,7 @@ import pytest
 from botc_automod.agents import _claim, _info_line, llm_check, llm_prompt
 from botc_automod.audit import check_record
 from botc_automod.editions import EDITIONS
+from test_agents import answer_human_night
 from test_editions import answer, by, lobby, night, rigged
 
 STATIC = Path(__file__).resolve().parent.parent / "src" / "botc_automod" / "static"
@@ -613,6 +614,7 @@ def test_agent_speech_is_chinese(monkeypatch):
         # 新版逐人提问：轮到真人 host 必须由测试立即回答，agent 不会代答。
         if g.asked() == host.id:
             g.pass_nomination(host.id)
+        answer_human_night(g, rng)
         g.tick(clock.t)
         agents.act(g, clock.t, rng,
                    speak=lambda pid, reason, text, to=None: (said.append(text),
@@ -1407,9 +1409,9 @@ def _js_string_literals(js: str) -> str:
 
 
 def test_frontend_ui_copy_is_chinese():
-    """前端 UI 框架文案（按钮/标签/面板/toast/确认框/游戏厅）全部中文化。"""
+    """前端 UI 框架文案（按钮/标签/面板/toast/确认框）全部中文化。"""
     left = []
-    for f in ("app.js", "arcade.js"):
+    for f in ("app.js",):
         copy = _js_string_literals((STATIC / f).read_text(encoding="utf-8"))
         left += [f"{f}: {en}" for en in _UI_EN if en in copy]
     assert not left, f"残留 {len(left)} 条英文文案，前 25 条：\n  " + "\n  ".join(left[:25])
@@ -1495,10 +1497,10 @@ def test_frontend_visible_html_attrs_are_chinese():
     """aria-label/title/placeholder/alt 的属性值也直接显示给玩家。
 
     这些值藏在 HTML 片段里，`_js_string_literals` 会连标签一起剥掉，所以
-    以前的 UI 判据看不到它们；arcade.js 的方向键说明就是这么漏掉的。
+    要单独扫描 app.js 与 index.html，避免可见属性漏过中文化检查。
     """
     bad = []
-    for name in ("app.js", "arcade.js", "index.html"):
+    for name in ("app.js", "index.html"):
         text = (STATIC / name).read_text(encoding="utf-8")
         # ${...} 里可能是三元表达式，先替换成空格，避免把引号拆乱
         flat = re.sub(r"\$\{[^{}]*\}", " ", text)

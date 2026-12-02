@@ -21,7 +21,7 @@ import time
 import pytest
 
 from botc_automod.editions.trouble_brewing import ROLES
-from botc_automod.game import Game, GameError
+from botc_automod.game import DEFAULT_SETTINGS, Game, GameError
 
 NAMES = "Ann Ben Cat Dan Eve Fay Gus Hal Ivy Jon Kim Lee Max Ned Oli".split()
 
@@ -493,9 +493,20 @@ def test_set_setting_validates_key_and_ranges():
     with pytest.raises(GameError, match="概率在 0 到 1 之间"):
         g.set_setting("mayor_bounce", 1.5)
     with pytest.raises(GameError, match="时间是 5 到 3600 秒"):
-        g.set_setting("night_max", 1)
-    g.set_setting("night_max", 90)
-    assert g.settings["night_max"] == 90
+        g.set_setting("vote", 1)
+    g.set_setting("vote", 90)
+    assert g.settings["vote"] == 90
+    with pytest.raises(GameError, match="夜晚不设倒计时"):
+        g.set_setting("night_max", 90)
+
+
+def test_day_defaults_are_longer_and_night_defaults_have_no_countdown():
+    """白天默认时长更充裕；夜晚默认值不再代表实际等待或强制结算时间。"""
+    assert DEFAULT_SETTINGS["nom_ask"] == 300
+    assert DEFAULT_SETTINGS["defense"] == 480
+    assert DEFAULT_SETTINGS["vote"] == 270
+    assert DEFAULT_SETTINGS["night_min"] == 0
+    assert DEFAULT_SETTINGS["night_max"] == 0
 
 
 def test_add_time_covers_paused_and_live_timer():
@@ -526,13 +537,13 @@ def test_pause_resume_round_trip():
     assert g.paused_left is None and g.deadline is not None
     assert g.remaining() <= frozen
 
-    # 没有计时器时 pause/resume 都是空操作，不报错
+    # 没有计时器时仍记录暂停状态，但不会虚构 deadline。
     g2 = lobby(5)
     g2.set_timer(None)
     g2.pause()
-    assert g2.paused_left is None
+    assert g2.paused_left == 0.0 and g2.deadline is None
     g2.resume()
-    assert g2.deadline is None
+    assert g2.paused_left is None and g2.deadline is None
 
 
 def test_force_end_declares_nobody_wins():

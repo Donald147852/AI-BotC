@@ -12,6 +12,8 @@ from pathlib import Path
 
 from playwright.async_api import async_playwright
 
+from e2e_helpers import join_from_list, open_feature
+
 OUT = Path(sys.argv[1])
 PORT = sys.argv[2] if len(sys.argv) > 2 else "8777"
 BASE = f"http://127.0.0.1:{PORT}"
@@ -87,10 +89,7 @@ async def main():
             await host.wait_for_selector(".top .code")
             code = (await host.inner_text(".top .code")).strip()
             for pg, n in zip(players[1:], NAMES[1:]):
-                await pg.fill("#name", n)
-                await pg.fill("#code", code)
-                await pg.click('[data-act="joincode"]')
-                await pg.wait_for_selector(".map")
+                await join_from_list(pg, code, name=n)
             for _ in range(3):
                 await host.click('[data-act="seats"][data-d="-1"]')
                 await host.wait_for_timeout(250)
@@ -100,12 +99,15 @@ async def main():
             await host.click('[data-act="start"]')
             await host.wait_for_selector(".night")
             for _ in range(40):
-                if await host.evaluate("S.game.phase + '/' + S.game.stage") == "day/":
+                if await host.evaluate("S.game.phase === 'nominations' || (S.game.phase === 'day' && S.game.stage !== 'narration')"):
                     break
-                await host.evaluate('send({type: "advance"})')
+                await open_feature(host, "host")
+                advance = host.locator('[data-act="advance"]')
+                if await advance.count():
+                    await advance.click()
                 await host.wait_for_timeout(300)
-            check("game reaches day 1", await phase(host) == "day")
-            await host.click('[data-act="tab"][data-v="host"]')
+            check("game reaches day 1", await host.evaluate("S.game.phase === 'nominations' || (S.game.phase === 'day' && S.game.stage !== 'narration')"))
+            await open_feature(host, "host")
             await host.wait_for_timeout(300)
             await host.screenshot(path=f"{OUT}/b1_host_page.png", full_page=True)
 
@@ -159,7 +161,7 @@ async def main():
             check("the timer waits after a restart", await host.evaluate("S.game.paused"))
 
             # 7. End the game: it goes to Completed.
-            await host.click('[data-act="tab"][data-v="host"]')
+            await open_feature(host, "host")
             await host.click('[data-act="end"]')
             await host.wait_for_selector(".winner")
             # 房间要真被收掉：所有人落到结算屏（不是还挂在一间死房间里），

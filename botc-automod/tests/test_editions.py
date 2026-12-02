@@ -242,6 +242,22 @@ def test_views_hide_roles():
         assert all(q.role not in text for q in g.seated())
 
 
+@pytest.mark.parametrize("edition", ["tb", "bmr", "snv"])
+def test_view_exposes_character_priority_without_secret_actors(edition):
+    """优先级页直接复用剧本顺序，只公开角色 id/name。"""
+    g = lobby(5, edition, 3)
+    g.start()
+    view = g.view_for(g.seated()[0].id)
+    expected = {
+        "edition": edition,
+        "first": [{"id": cid, "name": g.edition.roles[cid].name} for cid in g.edition.first_order],
+        "other": [{"id": cid, "name": g.edition.roles[cid].name} for cid in g.edition.other_order],
+    }
+    assert view["priority"] == expected
+    assert view["capabilities"] == {"night_chat": True, "priority": True}
+    assert all(set(row) == {"id", "name"} for row in view["priority"]["first"] + view["priority"]["other"])
+
+
 # Bad Moon Rising rules ---------------------------------------------------------------------------
 
 BMR7 = ["pukka", "godfather", "chambermaid", "gambler", "innkeeper", "tealady", "fool"]
@@ -884,6 +900,28 @@ def test_virgin_loses_ability_even_when_nominator_survives():
     assert g.estate["virgin_used"].count(virgin.id) == 1
 
 
+def test_slayer_action_requires_the_real_working_role():
+    """非猎手、伪装猎手和能力失效的猎手都不能获得或直接使用射击动作。"""
+    R = EDITIONS["tb"]
+    g = rigged(["imp", "poisoner", "chef", "empath", "washerwoman", "slayer", "soldier"], "tb")
+    night(g)
+    slayer, impostor = by(g, "slayer"), by(g, "chef")
+    target = by(g, "soldier")
+    action = next(a for a in R.day_actions(g, slayer) if a["key"] == "slayer")
+    assert action["label"] == "猎手开枪"
+    assert "任何人" not in action["help"] and "声称" not in action["label"]
+
+    impostor.shown = "slayer"
+    assert all(a["key"] != "slayer" for a in R.day_actions(g, impostor))
+    with pytest.raises(GameError, match="现在不能这么做"):
+        g.day_action(impostor.id, "slayer", {"target": target.id})
+
+    R.add_status(g, slayer.id, "poisoned", "测试", "never")
+    assert all(a["key"] != "slayer" for a in R.day_actions(g, slayer))
+    with pytest.raises(GameError, match="现在不能这么做"):
+        g.day_action(slayer.id, "slayer", {"target": target.id})
+
+
 def test_slayer_spends_the_ability_on_a_miss():
     """猎手每局限一次；打空了能力也已消耗（官方规则细节）。
 
@@ -965,6 +1003,18 @@ def test_mayor_wins_with_three_alive_and_no_execution():
     assert g3.estate.get("win") is None, "中毒的镇长不该触发特殊胜利"
 
 
+def test_night_waits_for_everyone_without_countdown():
+    """夜晚不设计时器：时间再久也不随机代选，全员完成后立即推进。"""
+    g = rigged(["fortuneteller", "empath", "monk", "washerwoman", "soldier", "poisoner", "imp"], "tb")
+    assert g.phase == "night" and g.stage == "A"
+    assert g.deadline is None, "夜晚不应再设置强制截止时间"
+    assert g.view_for(by(g, "fortuneteller").id)["game"]["timer"] is None
+    assert not g.tick(now=g.stage_started + 99999), "未完成时不能因时间过长自动结算"
+    answer(g, random.Random(0))
+    assert g.tick(), "全员完成后应立即推进"
+    assert g.stage == "B" and g.deadline is None
+
+
 def test_fortuneteller_sees_a_dead_demon():
     """占卜师选中已死亡的恶魔，仍然得知"是"（官方角色简介）。
 
@@ -978,6 +1028,22 @@ def test_fortuneteller_sees_a_dead_demon():
     night(g, {"fortuneteller": [monk.id, imp.id]})
     texts = [e["text"] for e in ft.log]
     assert any("是，其中有恶魔" in t for t in texts), f"选中已死亡的恶魔仍应得知是：{texts}"
+
+
+def test_fortuneteller_finishes_her_turn_then_stops_after_death():
+    """占卜师先于恶魔行动：当夜先获得信息，之后死亡；下一夜不再行动。"""
+    g = rigged(["fortuneteller", "empath", "monk", "washerwoman", "soldier", "poisoner", "imp"], "tb")
+    ft, imp = by(g, "fortuneteller"), by(g, "imp")
+    soldier = by(g, "soldier")
+    night(g, {"imp": [by(g, "empath").id], "poisoner": [soldier.id]})
+    to_night(g)
+    night(g, {"fortuneteller": [imp.id, by(g, "monk").id],
+              "imp": [ft.id], "poisoner": [soldier.id]})
+    assert not ft.alive, "占卜师完成行动后仍应被恶魔杀死"
+    assert any("是，其中有恶魔" in e["text"] for e in ft.log), "当夜先行动时仍应得到占卜结果"
+    to_night(g)
+    assert ft not in g.edition.acting(g, "fortuneteller"), "死亡的占卜师下一夜不应再次行动"
+    assert not any(t["key"] == "fortuneteller" for t in ft.tasks), "死亡的占卜师下一夜不应收到占卜任务"
 
 
 def test_fortuneteller_red_herring_can_be_herself():

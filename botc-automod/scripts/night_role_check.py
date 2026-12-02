@@ -13,6 +13,8 @@ import sys
 
 from playwright.async_api import async_playwright
 
+from e2e_helpers import join_from_list
+
 OUT = sys.argv[1]
 BASE = sys.argv[2] if len(sys.argv) > 2 else "http://127.0.0.1:8000"
 NAMES = ["Emma", "Tommy", "Jess", "Kofi", "Lena", "Pip", "Ruth"]
@@ -44,10 +46,7 @@ async def main():
         await host.wait_for_selector(".top .code")
         code = (await host.inner_text(".top .code")).strip()
         for pg, n in zip(pages[1:], NAMES[1:]):
-            await pg.fill("#name", n)
-            await pg.fill("#code", code)
-            await pg.click('[data-act="joincode"]')
-            await pg.wait_for_selector(".top .code")
+            await join_from_list(pg, code, ready=".top .code", name=n)
         for i, pg in enumerate(pages):
             await pg.click(f'[data-act="seat"][data-seat="{i}"]')
         await host.wait_for_selector('[data-act="start"]:not([disabled])', timeout=20000)

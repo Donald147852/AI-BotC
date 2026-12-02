@@ -33,6 +33,42 @@ def test_fill_and_flag():
     assert g.add_agent().seat == ags[0].seat
 
 
+def test_agent_only_gets_slayer_action_from_real_working_slayer(monkeypatch):
+    """Agent 的射击动作来自服务端过滤后的 day_actions，不靠自称猎手。"""
+    g, host = table()
+    g.phase, g.day = "day", 2
+    g.estate.update({"status": [], "used": {}, "abnormal": [], "claimed": {}})
+    host.role = host.shown = "chef"
+    host.alignment = g.edition.roles["chef"].team
+    bots = agents.agents(g)
+    for i, p in enumerate(bots):
+        role = "slayer" if i == 0 else "chef"
+        p.role = p.shown = role
+        p.alignment = g.edition.roles[role].team
+    slayer = bots[0]
+    calls = []
+    original = g.day_action
+
+    def record(pid, key, payload):
+        calls.append((pid, key))
+        return original(pid, key, payload)
+
+    class ZeroRandom:
+        @staticmethod
+        def random():
+            return 0.0
+
+        @staticmethod
+        def choice(values):
+            return values[0]
+
+    monkeypatch.setattr(agents, "ACT_CHANCE", 1)
+    monkeypatch.setattr(agents, "_talk", lambda *args, **kwargs: False)
+    monkeypatch.setattr(g, "day_action", record)
+    agents._day(g, 1, ZeroRandom(), lambda *args, **kwargs: None)
+    assert calls == [(slayer.id, "slayer")]
+
+
 def test_evil_agent_never_targets_its_team():
     g, host = table()
     g.start()
@@ -55,6 +91,30 @@ class Clock:
         return self.t
 
 
+def answer_human_night(g, rng):
+    """模拟真人完成自己的夜晚任务；夜晚不再超时随机代答。"""
+    if g.phase != "night":
+        return
+    for p in g.seated():
+        if p.agent:
+            continue
+        for t in p.tasks:
+            if t["done"]:
+                continue
+            if t["kind"] == "choose":
+                response = rng.sample(t["candidates"], t["pick"])
+            elif t["kind"] == "character":
+                response = rng.choice(t["options"])["id"]
+            elif t["kind"] == "player_character":
+                response = {"player": rng.choice(t["candidates"]),
+                            "character": rng.choice(t["options"])["id"]}
+            elif t["kind"] == "decoy":
+                response = rng.choice(t["options"])
+            else:
+                response = True
+            g.submit_task(p.id, t["id"], response)
+
+
 @pytest.mark.parametrize("edition", ["tb", "bmr", "snv"])
 @pytest.mark.parametrize("seed", range(3))
 @pytest.mark.parametrize("mode", ["auto", "human"])
@@ -66,7 +126,7 @@ def test_one_human_and_agents_finish_a_game(monkeypatch, edition, seed, mode):
     g.start()
     rng = random.Random(seed)
     said = []
-    for _ in range(40_000):                      # 20,000 game seconds at most
+    for _ in range(200_000):                     # 100,000 game seconds at most
         if g.phase == "ended":
             break
         clock.t += 0.5
@@ -78,6 +138,7 @@ def test_one_human_and_agents_finish_a_game(monkeypatch, edition, seed, mode):
         n = g.estate.get("narration")
         if g.stage == "narration" and n and not g.p(n["pid"]).agent and clock.t % 10 == 0:
             g.finish_narration(n["pid"])         # the human narrator taps done
+        answer_human_night(g, rng)
         g.tick(clock.t)
         agents.act(g, clock.t, rng, speak=lambda pid, reason, text, to=None: (said.append(text), agents._post(g, pid, text, clock.t, to)))
     assert g.phase == "ended", f"stuck in {g.phase}/{g.stage} day {g.day}"
@@ -97,12 +158,13 @@ def test_teams_win_about_equally(monkeypatch):
         g.fill_with_agents()
         g.start()
         rng = random.Random(seed)
-        for _ in range(40_000):
+        for _ in range(200_000):
             if g.phase == "ended":
                 break
             clock.t += 0.5
             if g.stage == "narration":
                 g.finish_narration(g.estate["narration"]["pid"])
+            answer_human_night(g, rng)
             g.tick(clock.t)
             agents.act(g, clock.t, rng)
         wins[g.winner] += 1
@@ -121,6 +183,7 @@ def chat_day(monkeypatch):
     while g.phase not in agents.DAY_PHASES:
         assert g.phase != "ended", "对局在到达白天前已经结束"
         clock.t += 0.5
+        answer_human_night(g, rng)
         g.tick(clock.t)
         agents.act(g, clock.t, rng)
     for p in agents.agents(g):

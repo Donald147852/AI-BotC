@@ -9,6 +9,8 @@ import sys
 
 from playwright.async_api import async_playwright
 
+from e2e_helpers import close_feature, open_feature
+
 OUT = sys.argv[1]
 BASE = f"http://127.0.0.1:{sys.argv[2] if len(sys.argv) > 2 else '8777'}"
 
@@ -39,7 +41,7 @@ async def main():
             if await send.count():
                 await send.first.click()
             await pg.wait_for_timeout(500)
-        await pg.click('[data-act="tab"][data-v="chat"]')
+        await open_feature(pg, "chat")
         await pg.wait_for_timeout(8000)            # let the agents make their claims first
 
         async def ask(text, to=None, wait=16000):
@@ -69,6 +71,7 @@ async def main():
         got_private = [t for n, w, t in private if n == agents_[1][1] and w == "private"]
         print(f"私聊 {agents_[1][1]} 的回复：{got_private or '这一轮没接到（_replies 有间隔和排队，正常）'}")
         await pg.screenshot(path=f"{OUT}/agent_chat.png", full_page=True)
+        await close_feature(pg)
         print("page errors:", errors or "none")
         await b.close()
         if bad:

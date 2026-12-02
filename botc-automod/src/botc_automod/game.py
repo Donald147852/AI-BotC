@@ -39,11 +39,12 @@ from .editions.rules import edition_name
 DEFAULT_SETTINGS = {
     # 白天的顺序固定为「依次询问提名 → 依次辩护 → 依次投票」（见 open_nominations），
     # 所以没有「先自由讨论再提名」这一段：讨论就在辩护计时里进行，聊天框也一直开着。
-    "nom_ask": 60,           # s 每名玩家决定「提名谁」的思考时间
-    "defense": 60,           # s 每名被提名者的指控与辩护
-    "vote": 30,              # s 每名被提名者的投票
-    "night_min": 20,         # s every night stage lasts at least (hides who acts)
-    "night_max": 120,        # s before unanswered choices are made at random
+    "nom_ask": 300,          # s 每名玩家决定「提名谁」的思考时间
+    "defense": 480,          # s 每名被提名者的指控与辩护
+    "vote": 270,             # s 每名被提名者的投票
+    # 下面两个键仅为兼容旧存档而保留；夜晚已不设计时器，全员完成后立即推进。
+    "night_min": 0,
+    "night_max": 0,
     "misregister": 0.35,     # chance the Spy/Recluse registers falsely per check
     "mayor_bounce": 0.5,     # chance a night kill on the Mayor hits another player
     "pacifist_save": 0.5,    # chance an executed good player survives with the Pacifist
@@ -169,6 +170,7 @@ class Game:
         self.day = 0
         self.deadline: float | None = None
         self.paused_left: float | None = None
+        self.paused_no_timer = False
         self.stage_started = 0.0
         self.estate: dict = {}               # edition-owned state
         self.tonight_deaths: list[str] = []
@@ -522,7 +524,9 @@ class Game:
                         p.note(self.label(), line)
             p.tasks = queue
         self.stage_started = time.time()
-        self.set_timer(self.settings["night_max"])
+        # 夜晚不催促、不随机代选：所有玩家完成当前阶段后立即自动推进。
+        # 主持人仍可通过 advance() 手动结束卡住的夜晚。
+        self.set_timer(None)
 
     @staticmethod
     def _fits(t: dict) -> bool:
@@ -983,7 +987,7 @@ class Game:
 
     # Chat ----------------------------------------------------------------------------
     # Messages live in estate["chat"]. A message has "to": None for everyone, or one
-    # player's id. Nobody can send at night: the town is asleep.
+    # player's id. 夜晚也沿用同一套群聊／私聊规则，便于恶魔与爪牙秘密商议。
     CHAT_TEXT = 300
     CHAT_KEEP = 500
 
@@ -992,8 +996,6 @@ class Game:
         p = self.p(pid)
         if anon and not self.settings.get("anon_chat", 0):
             raise GameError("房主关闭了匿名消息。")
-        if self.phase == "night":
-            raise GameError("夜晚关闭聊天。黎明再说话。")
         text = " ".join(str(text).split())[:self.CHAT_TEXT]
         if not text:
             raise GameError("先输入消息。")
@@ -1043,10 +1045,18 @@ class Game:
         return self.estate.setdefault("narrator", {}).setdefault(pid, [])
 
     def narrator_turn(self, pid: str, question: str, answer: str) -> None:
-        """Remember one exchange. Only the last few turns are kept (helper.CHAT_KEEP_TURNS)."""
+        """完整保存一轮对话；模型上下文窗口由 helper.py 单独限制。"""
         log = self.narrator_log(pid)
         log += [{"role": "user", "content": question}, {"role": "assistant", "content": answer}]
-        del log[:-helper.CHAT_KEEP_TURNS]
+
+    def narrator_page(self, pid: str, offset: int | None = None, limit: int = 24) -> dict:
+        """返回指定区间的说书人对话；offset 从 0 开始，省略时取尾部一页。"""
+        log = self.estate.get("narrator", {}).get(pid, [])
+        total = len(log)
+        start = max(0, total - limit) if offset is None else max(0, min(offset, total))
+        end = min(total, start + limit)
+        return {"log": log[start:end], "total": total, "offset": start,
+                "limit": limit, "has_more": start > 0}
 
     def believed_team(self, pid: str) -> str:
         return self._believed_team(self.p(pid))
@@ -1219,6 +1229,12 @@ class Game:
 
     def start_vote(self) -> None:
         nom = self.current_nom
+        # 只允许从「全部辩护结束」或「上一笔投票关闭」进入。兼容旧存档时仍要求
+        # 当前提名存在，并防止同一笔投票被重复初始化。
+        if nom is None or self.phase not in ("defense", "vote"):
+            raise GameError("现在不能开始投票。")
+        if nom["nominator"] in nom["votes"]:
+            raise GameError("这笔投票已经开始。")
         nominee = self.p(nom["nominee"])
         # 官方「提名 · 运作方式」：「被提名的玩家由提名他的人来提名……提名者必须投票
         # 给他提名的人。」所以提名者的赞成票在这里直接记上：他不需要、也不会再看到
@@ -1409,14 +1425,20 @@ class Game:
             self.close_vote()
 
     def pause(self) -> None:
-        if self.paused_left is None and self.deadline is not None:
-            self.paused_left = self.remaining()
+        if self.paused_left is None:
+            # 没有计时器的阶段（现在包括夜晚）也要有暂停状态，
+            # 用 0 作为标记，并记住恢复时不要虚构计时器。
+            self.paused_no_timer = self.deadline is None
+            self.paused_left = self.remaining() if self.deadline is not None else 0.0
             self.deadline = None
 
     def resume(self) -> None:
         if self.paused_left is not None:
-            self.deadline = time.time() + self.paused_left
+            # 夜晚或原本无计时器的阶段，恢复后仍不设计时器。
+            no_timer = self.phase == "night" or getattr(self, "paused_no_timer", False)
+            self.deadline = None if no_timer else time.time() + self.paused_left
             self.paused_left = None
+            self.paused_no_timer = False
 
     def add_time(self, seconds: float) -> None:
         if self.paused_left is not None:
@@ -1427,6 +1449,8 @@ class Game:
     def set_setting(self, key: str, value) -> None:
         if key not in DEFAULT_SETTINGS:
             raise GameError("未知设置。")
+        if key in ("night_min", "night_max"):
+            raise GameError("夜晚不设倒计时，所有人完成后会自动推进。")
         value = float(value)
         if key in TOGGLES:
             if value not in (0, 1):
@@ -1450,8 +1474,9 @@ class Game:
         if self.phase == "night":
             if self.stage not in ("A", "B"):
                 return False  # the human storyteller is reviewing
-            done_early = self._stage_done() and now >= self.stage_started + self.settings["night_min"]
-            if done_early or (self.deadline is not None and now >= self.deadline):
+            # 兼容旧存档：即使存档里还残留 night_min/night_max 或旧 deadline，
+            # 也只认「全员完成」，不再按时间强制结算。
+            if self._stage_done():
                 self._finish_stage()
                 return True
             return False
@@ -1480,6 +1505,12 @@ class Game:
         if task:
             task = {k: v for k, v in task.items() if k not in ("answer", "response")}
         remaining = self.remaining()
+        narrator = self.narrator_page(pid, limit=helper.CHAT_CONTEXT_MESSAGES)
+        priority = {
+            "edition": ed.id,
+            "first": [{"id": cid, "name": ed.roles[cid].name} for cid in ed.first_order],
+            "other": [{"id": cid, "name": ed.roles[cid].name} for cid in ed.other_order],
+        }
         view = {
             "game": {"code": self.code, "edition": {"id": ed.id, "name": ed.name},
                      "anon_chat": bool(self.settings.get("anon_chat", 0)),
@@ -1510,8 +1541,11 @@ class Game:
                    # 的卡（每天一次、带一条「去跟谁聊」的建议），和聊天框功能重复，去掉了。
                    # Read the log without setdefault: building a view must not dirty the game.
                    "narrator": {"on": self.helper_llm and helper.can_chat(self, me),
-                                "log": self.estate.get("narrator", {}).get(pid, [])}},
+                                "log": narrator["log"], "total": narrator["total"],
+                                "has_more": narrator["total"] > len(narrator["log"])}},
             "task": task,
+            "priority": priority,
+            "capabilities": {"night_chat": True, "priority": True},
             "room": self.room, "layout": self.layout,
             "players": [{"id": p.id, "name": p.name, "seat": p.seat, "alive": self._public_alive(p),
                          "ghost_vote": p.ghost_vote, "connected": p.connected,

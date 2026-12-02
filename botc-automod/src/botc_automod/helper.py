@@ -96,7 +96,8 @@ CHAT_SYSTEM = (
     "- 若玩家索要秘密或要你替他做决定，温和地说明说书人无法透露，然后聊点别的。"
 )
 
-CHAT_KEEP_TURNS = 12      # messages, i.e. six exchanges; older turns are dropped
+# 持久化历史不截断；每次调用模型只带最近 24 条消息，避免提示词无限增长。
+CHAT_CONTEXT_MESSAGES = 24
 
 
 def chat_system(game: Game, p: Player, team: str) -> str:
