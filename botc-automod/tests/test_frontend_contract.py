@@ -1,0 +1,163 @@
+"""The frontend only understands a fixed set of task and action kinds.
+
+A character that emits a kind app.js has no branch for renders as a blank card on the
+phone, and nothing else would catch it: the engine tests never look at the frontend.
+So the kinds are read out of app.js itself and every character of every edition is
+put in a real game and made to produce its night task and its day action.
+"""
+
+import random
+import re
+from pathlib import Path
+
+import pytest
+from test_editions import answer, lobby
+
+from botc_automod.editions import EDITIONS
+
+APP = Path(__file__).resolve().parent.parent / "src/botc_automod/static/app.js"
+
+
+def handled(variable: str) -> set[str]:
+    """The kinds app.js branches on, e.g. `t.kind === "choose"` in nightView."""
+    return set(re.findall(rf'{variable}\.kind === "(\w+)"', APP.read_text(encoding="utf-8")))
+
+
+NIGHT_OK = handled("t")          # nightView: choose / character / player_character / decoy
+DAY_OK = handled("a")            # dayActionCard: question / target / statement / guesses (+ visit)
+# The night falls through to an information card for anything it does not name.
+NIGHT_FALLBACK = {"info"}
+# A day action with no branch still renders a confirm button; these are the ones that
+# need a form, so a new kind would silently submit nothing.
+DAY_NEEDS_FORM = {"target", "statement", "question", "guesses"}
+
+
+def every_role(edition: str):
+    """(role id, a roster with someone playing it) for each character of the edition.
+
+    The roster always contains a demon and a minion. Without a demon the game ends the
+    moment it begins, no day action is ever offered, and the test quietly checks
+    nothing - which is exactly the failure it exists to catch.
+    """
+    R = EDITIONS[edition]
+    by_type = lambda t: [r for r in R.roles if R.roles[r].type == t]
+    demons, minions = by_type("demon"), by_type("minion")
+    rest = by_type("townsfolk") + by_type("outsider")
+    for rid in R.roles:
+        own = R.roles[rid].type
+        demon = rid if own == "demon" else demons[0]
+        minion = rid if own == "minion" else minions[0]
+        roster = [rid]
+        for r in (demon, minion, *rest, *minions, *demons):
+            if r not in roster:
+                roster.append(r)
+        yield rid, roster[: max(R.min_players, 7)]
+
+
+def play_to_day(g, edition: str, roles: list[str]) -> None:
+    """Rig the roster and get the game to a day where actions are offered."""
+    R = EDITIONS[edition]
+    for p, r in zip(g.seated(), roles):
+        p.role = p.shown = r
+        p.alignment = R.roles[r].team
+    good = [p for p in g.seated() if R.roles[p.role].team == "good"]
+    g.estate.update({"bluffs": [], "red_herring": good[-1].id, "status": [], "used": {}, "abnormal": []})
+    for p in g.seated():
+        R.chars[p.role].setup(R, g, p)
+    g.artist_ready = True          # 否则艺术家的「问一个是非题」根本不会出现在列表里
+    g.begin_night()
+    rng = random.Random(1)
+    for _ in range(20):
+        if g.phase in ("day", "nominations"):
+            return
+        answer(g, rng)
+        g.advance()
+    raise AssertionError(f"{edition} 没打到白天：phase={g.phase}")
+
+
+@pytest.mark.parametrize("edition", list(EDITIONS))
+def test_every_night_task_kind_is_one_the_phone_can_draw(edition):
+    R, seen, bad = EDITIONS[edition], set(), []
+    for rid, roles in every_role(edition):
+        for seed in (1, 2):
+            g = lobby(len(roles), edition, seed)
+            for p, r in zip(g.seated(), roles):
+                p.role = p.shown = r
+                p.alignment = R.roles[r].team
+            good = [p for p in g.seated() if R.roles[p.role].team == "good"]
+            g.estate.update({"bluffs": [], "red_herring": good[-1].id, "status": [], "used": {}, "abnormal": []})
+            for p in g.seated():
+                R.chars[p.role].setup(R, g, p)
+            g.begin_night()
+            for p in g.seated():
+                for t in p.tasks:
+                    seen.add(t["kind"])
+                    if t["kind"] not in NIGHT_OK | NIGHT_FALLBACK:
+                        bad.append(f"{edition}/{rid}: 夜晚任务 kind={t['kind']!r} 前端没有分支")
+    assert not bad, "\n".join(sorted(set(bad)))
+    assert len(seen) >= 3, f"夜晚任务只收集到 {seen}，这个测试基本是空的"
+
+
+@pytest.mark.parametrize("edition", list(EDITIONS))
+def test_every_day_action_kind_is_one_the_phone_can_draw(edition):
+    R, seen, bad = EDITIONS[edition], set(), []
+    for rid, roles in every_role(edition):
+        g = lobby(len(roles), edition)
+        play_to_day(g, edition, roles)
+        for p in g.seated():
+            for a in R.day_actions(g, p):
+                seen.add(a["kind"])
+                if a["kind"] not in DAY_OK:
+                    bad.append(f"{edition}/{rid}: 白天动作 kind={a['kind']!r} 前端没有分支")
+    assert not bad, "\n".join(sorted(set(bad)))
+    assert seen, "一个白天动作都没收集到，这个测试就是空的"
+
+
+@pytest.mark.parametrize("edition", list(EDITIONS))
+def test_every_death_prompt_kind_is_one_the_phone_can_draw(edition):
+    """月之子、呆瓜这类「死后才能用」的动作走另一条路，活着的时候测不到。"""
+    R, seen, bad = EDITIONS[edition], set(), []
+    for rid, roles in every_role(edition):
+        if not getattr(R.chars.get(rid), "death_prompt", None):
+            continue
+        g = lobby(len(roles), edition)
+        play_to_day(g, edition, roles)
+        me = g.seated()[0]
+        me.alive = False
+        g.estate.setdefault("death_prompts", []).append(me.id)
+        for a in R.day_actions(g, me):
+            seen.add(a["kind"])
+            if a["kind"] not in DAY_OK:
+                bad.append(f"{edition}/{rid}: 死后动作 kind={a['kind']!r} 前端没有分支")
+    assert not bad, "\n".join(sorted(set(bad)))
+
+
+def test_the_audit_reaches_every_kind_the_frontend_has_a_branch_for():
+    """反面检查：前端有的分支，审计得真的走到过，否则上面几条就是摆设。"""
+    reached = set()
+    for edition in EDITIONS:
+        R = EDITIONS[edition]
+        for rid, roles in every_role(edition):
+            g = lobby(len(roles), edition)
+            play_to_day(g, edition, roles)
+            me = g.seated()[0]
+            reached |= {a["kind"] for p in g.seated() for a in R.day_actions(g, p)}
+            me.alive = False
+            g.estate.setdefault("death_prompts", []).append(me.id)
+            reached |= {a["kind"] for a in R.day_actions(g, me)}
+    assert reached == DAY_OK, f"前端认 {sorted(DAY_OK)}，审计只走到 {sorted(reached)}"
+
+
+@pytest.mark.parametrize("edition", list(EDITIONS))
+def test_every_character_has_a_card_and_an_almanac_entry(edition):
+    """角色卡（名字/技能/类型）和角色页的词条，缺一个前端就是一片空白。"""
+    R = EDITIONS[edition]
+    missing = []
+    for rid, role in R.roles.items():
+        card = role.card()
+        for field in ("id", "name", "type", "team", "ability"):
+            if not card.get(field):
+                missing.append(f"{edition}/{rid}: 角色卡缺 {field}")
+        if not R.wiki.get(rid, {}).get("summary") and not role.ability:
+            missing.append(f"{edition}/{rid}: 角色页没有词条")
+    assert not missing, "\n".join(missing)

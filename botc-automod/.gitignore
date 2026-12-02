@@ -1,0 +1,57 @@
+# Python 与本地环境
+.venv/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.coverage
+htmlcov/
+coverage.xml
+
+# 本地配置、密钥与签名文件
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+*.p12
+*.jks
+*.keystore
+local.properties
+
+# 游戏存档、模型与下载文件（只排除项目根目录的运行数据）
+/data/
+/botc-data/
+/llm/
+*.gguf
+*.ggml
+*.safetensors
+*.pt
+*.pth
+*.onnx
+*.ckpt
+
+# 测试、截图和运行产物
+/PROGRESS.md
+temp/
+conf_tmp/
+test-results/
+playwright-report/
+*.log
+
+# 编辑器/系统文件及重复备份
+.DS_Store
+._*
+.idea/
+.vscode/
+*(1).*
+*.bak
+*.orig
+*.rej
+*~
+
+# Android 构建产物
+.gradle/
+.kotlin/
+build/
+app/build/
+android/app/src/main/jniLibs/

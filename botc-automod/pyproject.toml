@@ -1,0 +1,43 @@
+[project]
+name = "botc-automod"
+version = "0.1.0"
+description = "Self-hosted Blood on the Clocktower server with an automated storyteller"
+readme = "README.md"
+license = "MIT"
+license-files = ["LICENSE"]
+authors = [
+    { name = "carbonpoint", email = "carbonpoint@users.noreply.github.com" }
+]
+requires-python = ">=3.12"
+dependencies = [
+    "segno>=1.6.6",
+    "starlette>=1.7.0",
+    "uvicorn[standard]>=0.54.0",
+    "websockets>=17.1",
+]
+
+[project.scripts]
+botc-automod = "botc_automod:main"
+
+[project.optional-dependencies]
+cloud = [
+    "anthropic>=1.8.0",
+]
+
+[build-system]
+requires = ["uv_build>=0.12.7,<0.13.0"]
+build-backend = "uv_build"
+
+[dependency-groups]
+dev = [
+    "httpx2>=2.13.1",  # starlette.testclient needs it; without the cloud extra it is not pulled in
+    "playwright>=1.63.0",
+    "pytest>=9.1.1",
+    "wsproto>=1.3.2",
+]
+
+[tool.pytest.ini_options]
+# tests/ modules import each other as `from tests.test_editions import ...`,
+# which needs the project root on sys.path. `pytest` as a console script does
+# not add it (only `python -m pytest` does), so say it here.
+pythonpath = ["."]
