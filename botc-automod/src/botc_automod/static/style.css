@@ -87,6 +87,12 @@ button.big { width: 100%; font-size: 1.1rem; padding: 14px; }
 .priority-col ol { padding-left: 24px; margin: 8px 0; }
 .priority-col li { padding: 5px 0; border-bottom: 1px solid var(--line); overflow-wrap: anywhere; }
 .priority-col li:last-child { border-bottom: 0; }
+.priority-rules { background: var(--panel-2); }
+.priority-rules ul { margin: 6px 0; padding-left: 22px; }
+.priority-rules li { margin: 7px 0; line-height: 1.6; }
+.priority-example { border-left: 3px solid var(--gold); padding: 2px 0 2px 12px; }
+.priority-example h4 { margin: 10px 0 6px; color: var(--gold); }
+.priority-example p { margin: 6px 0; line-height: 1.65; }
 .day-progress { color: var(--muted); font-size: .84rem; line-height: 1.8; }
 .day-progress .now { color: var(--gold); font-weight: 700; }
 .night-shortcuts { margin: -4px 0 12px; }

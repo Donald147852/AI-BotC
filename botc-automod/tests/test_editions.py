@@ -1018,6 +1018,22 @@ def test_fortuneteller_sees_a_dead_demon():
     assert any("是，其中有恶魔" in t for t in texts), f"选中已死亡的恶魔仍应得知是：{texts}"
 
 
+def test_fortuneteller_finishes_her_turn_then_stops_after_death():
+    """占卜师先于恶魔行动：当夜先获得信息，之后死亡；下一夜不再行动。"""
+    g = rigged(["fortuneteller", "empath", "monk", "washerwoman", "soldier", "poisoner", "imp"], "tb")
+    ft, imp = by(g, "fortuneteller"), by(g, "imp")
+    soldier = by(g, "soldier")
+    night(g, {"imp": [by(g, "empath").id], "poisoner": [soldier.id]})
+    to_night(g)
+    night(g, {"fortuneteller": [imp.id, by(g, "monk").id],
+              "imp": [ft.id], "poisoner": [soldier.id]})
+    assert not ft.alive, "占卜师完成行动后仍应被恶魔杀死"
+    assert any("是，其中有恶魔" in e["text"] for e in ft.log), "当夜先行动时仍应得到占卜结果"
+    to_night(g)
+    assert ft not in g.edition.acting(g, "fortuneteller"), "死亡的占卜师下一夜不应再次行动"
+    assert not any(t["key"] == "fortuneteller" for t in ft.tasks), "死亡的占卜师下一夜不应收到占卜任务"
+
+
 def test_fortuneteller_red_herring_can_be_herself():
     """占卜师的干扰项可以是他本人（官方提示标记）。
 

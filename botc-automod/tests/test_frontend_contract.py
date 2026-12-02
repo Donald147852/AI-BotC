@@ -190,4 +190,7 @@ def test_night_chat_and_priority_are_reachable():
     assert '["priority", "技能优先级"]' in src
     assert "function priorityView()" in src
     assert "S.priority" in src
+    assert "死亡与顺序怎么理解" in src
+    assert "第 2 夜占卜师先完成占卜" in src
+    assert "守鸦人是死亡触发的例外" in src
     assert 'data-act="sendchat"' in src

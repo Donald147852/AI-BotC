@@ -966,7 +966,22 @@ function priorityView() {
     `<li><b>${esc(r.name)}</b> <span class="muted small">${esc(r.id)}</span></li>`).join("")}</ol></div>`;
   return `<div class="card stack"><h2>角色技能优先级</h2>
     <p class="muted small">${esc(EDITION_ZH[p.edition] || p.edition)} · 这是说书人结算夜晚能力的顺序，不代表玩家必须同时操作。</p>
-    <div class="priority-grid">${column("首夜顺序", p.first)}${column("其他夜晚顺序", p.other)}</div></div>`;
+    <div class="priority-grid">${column("首夜顺序", p.first)}${column("其他夜晚顺序", p.other)}</div>
+    <div class="card stack priority-rules">
+      <h3>死亡与顺序怎么理解</h3>
+      <ul>
+        <li><b>死亡通常立即失去能力。</b>角色只有在死亡触发或明确允许死亡后使用时，才会继续行动。</li>
+        <li><b>在恶魔之前行动：</b>如果轮到该角色时仍然存活，可以先完成能力，之后才被恶魔杀死；但下一夜不会再行动。</li>
+        <li><b>在恶魔之后行动：</b>该角色看到的是恶魔行动后的局面，例如共情者会按当时仍存活的邻座计算。</li>
+        <li><b>守鸦人是死亡触发的例外：</b>在夜晚死亡后，仍会被唤醒一次并选择一名玩家得知角色。</li>
+      </ul>
+      <div class="priority-example">
+        <h4>占卜师示例</h4>
+        <p>第 2 夜占卜师先完成占卜，随后被恶魔杀死：她仍能得到这次结果，并在第 3 天白天分享。
+        但到第 3 夜，她已经死亡，不会再被唤醒占卜。若她在第 2 夜开始前就已经死亡，则第 2 夜也不能占卜。</p>
+        <p class="small muted">占卜师可以选择死亡玩家作为查验目标；这里“不能继续”指的是占卜师本人死亡后不再获得新信息。</p>
+      </div>
+    </div></div>`;
 }
 function featureModal() {
   if (!ui.modal) return "";
