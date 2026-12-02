@@ -279,6 +279,10 @@ async def main():
         if await pages[3].locator(".night").count():
             await pages[3].screenshot(path=f"{OUT}/10_log.png", full_page=True)
             print("投票结束后已自动进入夜晚")
+        elif await pages[3].locator(".winner, [data-act='home']").count():
+            # 被处决者可能是恶魔，真实规则会立即结束对局并收起游戏顶栏。
+            await pages[3].screenshot(path=f"{OUT}/10_log.png", full_page=True)
+            print("投票处决了恶魔，对局按规则结束")
         else:
             await open_feature(pages[3], "log")
             await pages[3].screenshot(path=f"{OUT}/10_log.png", full_page=True)
