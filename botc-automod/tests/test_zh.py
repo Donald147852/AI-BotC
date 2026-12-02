@@ -11,6 +11,7 @@ import pytest
 from botc_automod.agents import _claim, _info_line, llm_check, llm_prompt
 from botc_automod.audit import check_record
 from botc_automod.editions import EDITIONS
+from test_agents import answer_human_night
 from test_editions import answer, by, lobby, night, rigged
 
 STATIC = Path(__file__).resolve().parent.parent / "src" / "botc_automod" / "static"
@@ -613,6 +614,7 @@ def test_agent_speech_is_chinese(monkeypatch):
         # 新版逐人提问：轮到真人 host 必须由测试立即回答，agent 不会代答。
         if g.asked() == host.id:
             g.pass_nomination(host.id)
+        answer_human_night(g, rng)
         g.tick(clock.t)
         agents.act(g, clock.t, rng,
                    speak=lambda pid, reason, text, to=None: (said.append(text),

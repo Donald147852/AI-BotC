@@ -271,21 +271,20 @@ def _read_until_state(ws, want=None, tries=60):
 def test_human_storyteller_reviews_edits_and_sends_night_results(client):
     """说书人能看到每个玩家的夜果、能手写追加一条、发放后进入 B 阶段。
 
-    全走生产路径：不手动调 _finish_stage（那样绕过 ticker 就不会广播），
-    而是把夜间计时调短，让 ticker 自己把对局推进到 review。
+    全走生产路径：由主持人手动结束当前夜晚阶段，再通过 WebSocket 广播进入 review。
     """
     room = new_room(client, edition="tb")
     g = server.games[room["code"]]
     host = next(p for p in g.players.values() if p.is_host)
     with client.websocket_connect(f"/ws/{g.code}?token={host.token}") as ws:
         ws.receive_json()
-        g.settings["night_max"] = 1          # 夜间 1 秒，ticker 自然结算
         for msg in ({"type": "mode", "mode": "human"},
                     {"type": "room", "shape": "circle", "seats": 7},
                     {"type": "fill_agents"}, {"type": "start"}, {"type": "begin"}):
             ws.send_json(msg)
             ws.receive_json()
         assert g.phase == "night"
+        ws.send_json({"type": "advance"})  # 主持人手动结束阶段；服务器负责广播审核状态
         st = _read_until_state(ws, lambda s: s["game"].get("stage") == "review")
         assert st is not None, "夜间结算后说书人没有收到待审核的夜果状态"
         pending = (st.get("st") or {}).get("pending") or []

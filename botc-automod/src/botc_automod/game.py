@@ -39,11 +39,12 @@ from .editions.rules import edition_name
 DEFAULT_SETTINGS = {
     # 白天的顺序固定为「依次询问提名 → 依次辩护 → 依次投票」（见 open_nominations），
     # 所以没有「先自由讨论再提名」这一段：讨论就在辩护计时里进行，聊天框也一直开着。
-    "nom_ask": 60,           # s 每名玩家决定「提名谁」的思考时间
-    "defense": 60,           # s 每名被提名者的指控与辩护
-    "vote": 30,              # s 每名被提名者的投票
-    "night_min": 20,         # s every night stage lasts at least (hides who acts)
-    "night_max": 120,        # s before unanswered choices are made at random
+    "nom_ask": 300,          # s 每名玩家决定「提名谁」的思考时间
+    "defense": 480,          # s 每名被提名者的指控与辩护
+    "vote": 270,             # s 每名被提名者的投票
+    # 下面两个键仅为兼容旧存档而保留；夜晚已不设计时器，全员完成后立即推进。
+    "night_min": 0,
+    "night_max": 0,
     "misregister": 0.35,     # chance the Spy/Recluse registers falsely per check
     "mayor_bounce": 0.5,     # chance a night kill on the Mayor hits another player
     "pacifist_save": 0.5,    # chance an executed good player survives with the Pacifist
@@ -169,6 +170,7 @@ class Game:
         self.day = 0
         self.deadline: float | None = None
         self.paused_left: float | None = None
+        self.paused_no_timer = False
         self.stage_started = 0.0
         self.estate: dict = {}               # edition-owned state
         self.tonight_deaths: list[str] = []
@@ -522,7 +524,9 @@ class Game:
                         p.note(self.label(), line)
             p.tasks = queue
         self.stage_started = time.time()
-        self.set_timer(self.settings["night_max"])
+        # 夜晚不催促、不随机代选：所有玩家完成当前阶段后立即自动推进。
+        # 主持人仍可通过 advance() 手动结束卡住的夜晚。
+        self.set_timer(None)
 
     @staticmethod
     def _fits(t: dict) -> bool:
@@ -1421,14 +1425,20 @@ class Game:
             self.close_vote()
 
     def pause(self) -> None:
-        if self.paused_left is None and self.deadline is not None:
-            self.paused_left = self.remaining()
+        if self.paused_left is None:
+            # 没有计时器的阶段（现在包括夜晚）也要有暂停状态，
+            # 用 0 作为标记，并记住恢复时不要虚构计时器。
+            self.paused_no_timer = self.deadline is None
+            self.paused_left = self.remaining() if self.deadline is not None else 0.0
             self.deadline = None
 
     def resume(self) -> None:
         if self.paused_left is not None:
-            self.deadline = time.time() + self.paused_left
+            # 夜晚或原本无计时器的阶段，恢复后仍不设计时器。
+            no_timer = self.phase == "night" or getattr(self, "paused_no_timer", False)
+            self.deadline = None if no_timer else time.time() + self.paused_left
             self.paused_left = None
+            self.paused_no_timer = False
 
     def add_time(self, seconds: float) -> None:
         if self.paused_left is not None:
@@ -1439,6 +1449,8 @@ class Game:
     def set_setting(self, key: str, value) -> None:
         if key not in DEFAULT_SETTINGS:
             raise GameError("未知设置。")
+        if key in ("night_min", "night_max"):
+            raise GameError("夜晚不设倒计时，所有人完成后会自动推进。")
         value = float(value)
         if key in TOGGLES:
             if value not in (0, 1):
@@ -1462,8 +1474,9 @@ class Game:
         if self.phase == "night":
             if self.stage not in ("A", "B"):
                 return False  # the human storyteller is reviewing
-            done_early = self._stage_done() and now >= self.stage_started + self.settings["night_min"]
-            if done_early or (self.deadline is not None and now >= self.deadline):
+            # 兼容旧存档：即使存档里还残留 night_min/night_max 或旧 deadline，
+            # 也只认「全员完成」，不再按时间强制结算。
+            if self._stage_done():
                 self._finish_stage()
                 return True
             return False

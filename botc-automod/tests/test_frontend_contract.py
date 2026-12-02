@@ -194,3 +194,9 @@ def test_night_chat_and_priority_are_reachable():
     assert "第 2 夜占卜师先完成占卜" in src
     assert "守鸦人是死亡触发的例外" in src
     assert 'data-act="sendchat"' in src
+    assert 'el.textContent = "等待完成"' in src
+    assert 'a.id === "chat-text"' in src
+    assert "input.setSelectionRange(caret[0], caret[1])" in src
+    assert "function scrollChatToBottom()" in src
+    assert "scrollChatToBottom();" in src
+    assert 'set("night_min"' not in src and 'set("night_max"' not in src

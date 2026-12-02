@@ -50,6 +50,7 @@ button.big { width: 100%; font-size: 1.1rem; padding: 14px; }
 .top .phase { font-weight: 700; flex: 1; min-width: 0; }
 .top .phase small { display: block; color: var(--muted); font-weight: 400; }
 .timer { font-variant-numeric: tabular-nums; font-size: 1.5rem; font-weight: 700; min-width: 60px; text-align: right; }
+.timer.waiting { min-width: 52px; color: var(--muted); font-size: .78rem; white-space: nowrap; }
 .timer.low { color: var(--evil); }
 .timer.paused { color: var(--muted); }
 .code { font-family: ui-monospace, monospace; letter-spacing: .15em; font-weight: 700; color: var(--gold); }

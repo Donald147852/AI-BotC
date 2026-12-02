@@ -91,6 +91,30 @@ class Clock:
         return self.t
 
 
+def answer_human_night(g, rng):
+    """模拟真人完成自己的夜晚任务；夜晚不再超时随机代答。"""
+    if g.phase != "night":
+        return
+    for p in g.seated():
+        if p.agent:
+            continue
+        for t in p.tasks:
+            if t["done"]:
+                continue
+            if t["kind"] == "choose":
+                response = rng.sample(t["candidates"], t["pick"])
+            elif t["kind"] == "character":
+                response = rng.choice(t["options"])["id"]
+            elif t["kind"] == "player_character":
+                response = {"player": rng.choice(t["candidates"]),
+                            "character": rng.choice(t["options"])["id"]}
+            elif t["kind"] == "decoy":
+                response = rng.choice(t["options"])
+            else:
+                response = True
+            g.submit_task(p.id, t["id"], response)
+
+
 @pytest.mark.parametrize("edition", ["tb", "bmr", "snv"])
 @pytest.mark.parametrize("seed", range(3))
 @pytest.mark.parametrize("mode", ["auto", "human"])
@@ -102,7 +126,7 @@ def test_one_human_and_agents_finish_a_game(monkeypatch, edition, seed, mode):
     g.start()
     rng = random.Random(seed)
     said = []
-    for _ in range(40_000):                      # 20,000 game seconds at most
+    for _ in range(200_000):                     # 100,000 game seconds at most
         if g.phase == "ended":
             break
         clock.t += 0.5
@@ -114,6 +138,7 @@ def test_one_human_and_agents_finish_a_game(monkeypatch, edition, seed, mode):
         n = g.estate.get("narration")
         if g.stage == "narration" and n and not g.p(n["pid"]).agent and clock.t % 10 == 0:
             g.finish_narration(n["pid"])         # the human narrator taps done
+        answer_human_night(g, rng)
         g.tick(clock.t)
         agents.act(g, clock.t, rng, speak=lambda pid, reason, text, to=None: (said.append(text), agents._post(g, pid, text, clock.t, to)))
     assert g.phase == "ended", f"stuck in {g.phase}/{g.stage} day {g.day}"
@@ -133,12 +158,13 @@ def test_teams_win_about_equally(monkeypatch):
         g.fill_with_agents()
         g.start()
         rng = random.Random(seed)
-        for _ in range(40_000):
+        for _ in range(200_000):
             if g.phase == "ended":
                 break
             clock.t += 0.5
             if g.stage == "narration":
                 g.finish_narration(g.estate["narration"]["pid"])
+            answer_human_night(g, rng)
             g.tick(clock.t)
             agents.act(g, clock.t, rng)
         wins[g.winner] += 1
@@ -157,6 +183,7 @@ def chat_day(monkeypatch):
     while g.phase not in agents.DAY_PHASES:
         assert g.phase != "ended", "对局在到达白天前已经结束"
         clock.t += 0.5
+        answer_human_night(g, rng)
         g.tick(clock.t)
         agents.act(g, clock.t, rng)
     for p in agents.agents(g):

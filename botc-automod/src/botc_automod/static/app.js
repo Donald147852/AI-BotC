@@ -498,6 +498,7 @@ function onState(state) {
   if (S.me.log.length > ui.lastLog && ui.modal !== "me") ui.logBadge = true;
   if (ui.modal === "me") ui.lastLog = S.me.log.length;
   render();
+  scrollChatToBottom();
 }
 
 let wakeLock = null;
@@ -509,11 +510,23 @@ document.addEventListener("visibilitychange", () => {
   if (document.visibilityState === "visible" && S && S.game.phase !== "lobby") keepAwake();
 });
 
+function scrollChatToBottom() {
+  // 发送和接收都走这里；延后到布局完成后执行，避免消息节点刚替换时高度还没算好。
+  requestAnimationFrame(() => requestAnimationFrame(() => {
+    const box = document.getElementById("msgs");
+    if (box && ui.modal === "chat") box.scrollTop = box.scrollHeight;
+  }));
+}
+
 // ---------- render ----------
 function render() {
-  // Do not wipe a field the player is typing in; draw again when they leave it.
+  // 聊天输入框特殊处理：新消息到达时仍然重绘消息列表并自动滚动，
+  // 但保留草稿、焦点和光标位置，不能因为正在打字就让聊天停在上一条。
   const a = document.activeElement;
-  if (a && app.contains(a) && (a.tagName === "INPUT" || a.tagName === "SELECT" || a.tagName === "TEXTAREA")) {
+  const chatTyping = !!(a && app.contains(a) && a.id === "chat-text" && ui.modal === "chat");
+  const caret = chatTyping ? [a.selectionStart, a.selectionEnd] : null;
+  // 其他输入框仍保留原有保护，避免 WebSocket 重绘打断输入。
+  if (a && app.contains(a) && (a.tagName === "INPUT" || a.tagName === "SELECT" || a.tagName === "TEXTAREA") && !chatTyping) {
     ui.pendingRender = true; return;
   }
   ui.pendingRender = false;
@@ -540,12 +553,19 @@ function render() {
   html += (ui.settingsOpen && !ui.modal ? '<button class="fan-backdrop" data-act="settings" aria-label="收起设置菜单" tabindex="-1"></button>' : "")
     + settingsFan() + featureModal();
   app.innerHTML = html;
+  if (chatTyping) {
+    requestAnimationFrame(() => {
+      const input = document.getElementById("chat-text");
+      if (!input) return;
+      input.focus({ preventScroll: true });
+      if (caret && input.value.length >= caret[1]) input.setSelectionRange(caret[0], caret[1]);
+    });
+  }
   if (ui.focusFeature) {
     ui.focusFeature = false;
     requestAnimationFrame(() => document.getElementById("feature-close")?.focus());
   }
-  const box = document.getElementById("msgs");
-  if (box) box.scrollTop = box.scrollHeight;
+  scrollChatToBottom();
   const talk = document.getElementById("narrator-log");
   if (talk) talk.scrollTop = talk.scrollHeight;
   drawTimer();
@@ -574,6 +594,11 @@ function topBar() {
 function drawTimer() {
   const el = document.getElementById("timer");
   if (!el || !S) return;
+  if (S.game.phase === "night") {
+    el.textContent = "等待完成";
+    el.className = "timer waiting";
+    return;
+  }
   const t = S.game.timer;
   el.textContent = S.game.paused ? `${fmt(t)} ⏸` : fmt(t);
   el.className = "timer" + (S.game.paused ? " paused" : t != null && t <= 10 ? " low" : "");
@@ -1172,15 +1197,16 @@ function hostView() {
         speech.one("script", e.n)}</li>`).join("")}</ul>
     <p class="small muted">你知道的不比别的玩家多。这些台词只包含公开事实。
       ${speech.enabled() ? "🔊 可以整段念，也可以只念哪一句。" : ""}</p></div>
-    <div class="card stack"><h3>计时器</h3><div class="row">
-      ${g.paused ? `<button class="primary" data-act="resume">继续计时</button>` : `<button data-act="pause">暂停计时</button>`}
-      <button data-act="addtime" data-v="-30">−30 秒</button><button data-act="addtime" data-v="30">+30 秒</button>
-      <button data-act="addtime" data-v="120">+2 分钟</button></div>
+    <div class="card stack"><h3>计时器</h3>
+      ${g.phase === "night" ? `<p class="small muted">夜晚不设倒计时。所有人完成后会自动进入下一阶段；如果有人卡住，可手动结束当前夜晚阶段。</p>`
+        : `<div class="row">
+          ${g.paused ? `<button class="primary" data-act="resume">继续计时</button>` : `<button data-act="pause">暂停计时</button>`}
+          <button data-act="addtime" data-v="-30">−30 秒</button><button data-act="addtime" data-v="30">+30 秒</button>
+          <button data-act="addtime" data-v="120">+2 分钟</button></div>`}
       ${next ? `<button class="big" data-act="advance">${next}</button>` : ""}</div>
     <div class="card stack"><h3>默认时长（秒）</h3>
       ${set("nom_ask", "每人的提名思考")}
-      ${set("defense", "每人的指控与辩护")}${set("vote", "每人的投票")}${set("night_min", "夜晚阶段，最短")}
-      ${set("night_max", "夜晚阶段，最长")}
+      ${set("defense", "每人的指控与辩护")}${set("vote", "每人的投票")}
       <h3>说书人概率（0 到 1）</h3>${set("misregister", "间谍/隐士看错")}${set("mayor_bounce", "镇长转移一次击杀")}
       <p class="small muted">改动在离开输入框时保存。从下一次计时开始生效。</p></div>
     ${g.phase !== "ended" ? helperCard() : ""}
@@ -1476,7 +1502,9 @@ app.addEventListener("click", async ev => {
         const el = document.getElementById("chat-text"), text = el?.value.trim();
         if (!text) return;
         send({ type: "chat", text, to: ui.thread || null, anon: !!(S.game.anon_chat && ui.anon) });
-        ui.form["chat-text"] = ""; el.value = ""; return;
+        ui.form["chat-text"] = ""; el.value = "";
+        scrollChatToBottom();
+        return;
       }
       case "newstory": speech.stop(); send({ type: "new_story" }); return;
       case "annoy": send({ type: "annoy" }); return;

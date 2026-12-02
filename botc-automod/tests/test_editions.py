@@ -1003,6 +1003,18 @@ def test_mayor_wins_with_three_alive_and_no_execution():
     assert g3.estate.get("win") is None, "中毒的镇长不该触发特殊胜利"
 
 
+def test_night_waits_for_everyone_without_countdown():
+    """夜晚不设计时器：时间再久也不随机代选，全员完成后立即推进。"""
+    g = rigged(["fortuneteller", "empath", "monk", "washerwoman", "soldier", "poisoner", "imp"], "tb")
+    assert g.phase == "night" and g.stage == "A"
+    assert g.deadline is None, "夜晚不应再设置强制截止时间"
+    assert g.view_for(by(g, "fortuneteller").id)["game"]["timer"] is None
+    assert not g.tick(now=g.stage_started + 99999), "未完成时不能因时间过长自动结算"
+    answer(g, random.Random(0))
+    assert g.tick(), "全员完成后应立即推进"
+    assert g.stage == "B" and g.deadline is None
+
+
 def test_fortuneteller_sees_a_dead_demon():
     """占卜师选中已死亡的恶魔，仍然得知"是"（官方角色简介）。
 
