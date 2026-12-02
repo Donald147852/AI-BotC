@@ -509,6 +509,30 @@ def test_day_defaults_are_longer_and_night_defaults_have_no_countdown():
     assert DEFAULT_SETTINGS["night_max"] == 0
 
 
+def test_legacy_saved_timers_migrate_without_overwriting_custom_values():
+    """旧房间的 60/60/30 秒自动升级；房主自定义时长不被覆盖。"""
+    g = lobby(5)
+    g.settings.update({"nom_ask": 60, "defense": 60, "vote": 30,
+                       "night_min": 20, "night_max": 120})
+    g.phase = "defense"
+    g.deadline = time.time() + 60
+    before = g.deadline
+    assert g.migrate_legacy_settings()
+    assert (g.settings["nom_ask"], g.settings["defense"], g.settings["vote"]) == (300, 480, 270)
+    assert (g.settings["night_min"], g.settings["night_max"]) == (0, 0)
+    assert g.deadline == pytest.approx(before + 420, abs=0.01)
+
+    g.settings["defense"] = 600
+    assert not g.migrate_legacy_settings()
+    assert g.settings["defense"] == 600
+
+    older = lobby(5)
+    older.settings.pop("nom_ask")
+    older.settings.update({"defense": 60, "vote": 30})
+    assert older.migrate_legacy_settings()
+    assert (older.settings["nom_ask"], older.settings["defense"], older.settings["vote"]) == (300, 480, 270)
+
+
 def test_add_time_covers_paused_and_live_timer():
     """add_time：暂停中加到 paused_left，运行中加到 deadline（game.py:1089-1092）。"""
     g = lobby(5)

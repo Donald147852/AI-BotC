@@ -1446,6 +1446,41 @@ class Game:
         elif self.deadline is not None:
             self.deadline = max(time.time(), self.deadline + seconds)
 
+    def migrate_legacy_settings(self) -> bool:
+        """把旧版默认计时升级到当前默认值，并保留房主自定义的时长。
+
+        旧存档曾把白天默认值存成 60/60/30 秒，之后修改代码默认值不会覆盖这些
+        已保存的房间。这里只识别这组明确的旧默认值；如果房主已经改成别的时长，
+        就原样保留。夜晚旧字段一并归零，实际结算本来就只认全员完成。
+        """
+        changed = False
+        legacy = (self.settings.get("nom_ask", 60) == 60
+                  and self.settings.get("defense") == 60
+                  and self.settings.get("vote") == 30)
+        if legacy:
+            timer_key = {"nominations": "nom_ask", "defense": "defense", "vote": "vote"}.get(self.phase)
+            added = DEFAULT_SETTINGS[timer_key] - self.settings.get(timer_key, 60) if timer_key else 0
+            for key in ("nom_ask", "defense", "vote"):
+                self.settings[key] = DEFAULT_SETTINGS[key]
+                changed = True
+            # 正在进行的旧计时也同步拉长，不必等下一次阶段才生效。
+            if timer_key and added:
+                if self.paused_left is not None:
+                    self.paused_left = max(0.0, self.paused_left + added)
+                elif self.deadline is not None:
+                    self.deadline += added
+
+        for key, value in DEFAULT_SETTINGS.items():
+            if key not in self.settings:
+                self.settings[key] = value
+                changed = True
+
+        if self.settings.get("night_min") or self.settings.get("night_max"):
+            self.settings["night_min"] = 0
+            self.settings["night_max"] = 0
+            changed = True
+        return changed
+
     def set_setting(self, key: str, value) -> None:
         if key not in DEFAULT_SETTINGS:
             raise GameError("未知设置。")

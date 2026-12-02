@@ -78,6 +78,7 @@ def unpickle(data: bytes) -> Game:
         raise ArchiveError("存档块里没有对局。")
     if getattr(g, "schema", 1) != SCHEMA:
         raise ArchiveError("这个对局由旧版服务器保存。")
+    g.migrate_legacy_settings()
     return g
 
 

@@ -1329,8 +1329,9 @@ function grimView() {
 function nightRoleLine() {
   const me = S.me;
   if (!me.role) return "";
-  return `<div class="nightrole"><span class="type">${TYPE_ZH[me.role.type] || esc(me.role.type)}</span>
-    <b>${esc(me.role.name)}</b><span class="small muted">${esc(me.role.ability)}</span></div>
+  const team = me.team || me.role.team;
+  return `<div class="nightrole ${team}"><span class="type">${TYPE_ZH[me.role.type] || esc(me.role.type)}</span>
+    <span class="tag-${team}">${TEAM_ZH[team] || team}</span><b>${esc(me.role.name)}</b><span class="small muted">${esc(me.role.ability)}</span></div>
     <div class="row night-shortcuts"><button data-act="feature" data-v="chat">聊天</button>
       <button data-act="feature" data-v="me">查看角色</button></div>`;
 }
