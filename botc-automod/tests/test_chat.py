@@ -2,6 +2,7 @@
 
 import pytest
 from test_engine import lobby
+from test_editions import rigged
 
 from botc_automod.game import GameError
 
@@ -40,12 +41,14 @@ def test_limits():
     g.send_chat(b.id, "fine", now=1.5)          # the limit is per player
 
 
-def test_closed_at_night():
-    g, ps = day_game()
-    while g.phase != "night":
-        g.advance()
-    with pytest.raises(GameError, match="夜晚"):
-        g.send_chat(ps[0].id, "anyone awake?")
+def test_demon_and_minion_can_chat_privately_at_night():
+    """夜晚沿用私聊规则：恶魔与爪牙能商议，第三方看不到。"""
+    g = rigged(["imp", "poisoner", "chef", "empath", "washerwoman", "monk", "soldier"], "tb")
+    assert g.phase == "night"
+    demon, minion, third = g.seated()[:3]
+    g.send_chat(demon.id, "今晚听我信号", to=minion.id, now=1)
+    assert [m["text"] for m in g.view_for(minion.id)["chat"]] == ["今晚听我信号"]
+    assert g.view_for(third.id)["chat"] == []
 
 
 def test_anonymous_messages_hide_the_sender():

@@ -220,11 +220,15 @@ class Virgin(Char):
 
 class Slayer(Char):
     id, name, type, style = "slayer", "猎手", "townsfolk", "chill"
-    tip = "在城镇界面使用猎手按钮。任何人都可伪装。"
+    tip = "在城镇界面使用猎手按钮。"
 
     def public_action(self, R, game, p=None):
-        return {"key": "slayer", "label": "声称猎手开枪", "kind": "target", "public": True,
-                "help": "任何人都可声称是猎手。只有真正的猎手开枪才能杀人。"}
+        # 只有真实且能力正常的猎手能看到并使用；服务端 day_actions/do_day_action
+        # 也通过这里校验，不能仅靠前端隐藏。
+        if p is None or p.role != self.id or not R.works(game, p, self.id):
+            return None
+        return {"key": "slayer", "label": "猎手开枪", "kind": "target", "public": True,
+                "help": "使用猎手能力射击一名玩家；只有能力正常时才会生效。"}
 
     def do_action(self, R, game, p, payload):
         es = game.estate

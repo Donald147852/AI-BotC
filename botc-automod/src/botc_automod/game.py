@@ -983,7 +983,7 @@ class Game:
 
     # Chat ----------------------------------------------------------------------------
     # Messages live in estate["chat"]. A message has "to": None for everyone, or one
-    # player's id. Nobody can send at night: the town is asleep.
+    # player's id. 夜晚也沿用同一套群聊／私聊规则，便于恶魔与爪牙秘密商议。
     CHAT_TEXT = 300
     CHAT_KEEP = 500
 
@@ -992,8 +992,6 @@ class Game:
         p = self.p(pid)
         if anon and not self.settings.get("anon_chat", 0):
             raise GameError("房主关闭了匿名消息。")
-        if self.phase == "night":
-            raise GameError("夜晚关闭聊天。黎明再说话。")
         text = " ".join(str(text).split())[:self.CHAT_TEXT]
         if not text:
             raise GameError("先输入消息。")
@@ -1043,10 +1041,18 @@ class Game:
         return self.estate.setdefault("narrator", {}).setdefault(pid, [])
 
     def narrator_turn(self, pid: str, question: str, answer: str) -> None:
-        """Remember one exchange. Only the last few turns are kept (helper.CHAT_KEEP_TURNS)."""
+        """完整保存一轮对话；模型上下文窗口由 helper.py 单独限制。"""
         log = self.narrator_log(pid)
         log += [{"role": "user", "content": question}, {"role": "assistant", "content": answer}]
-        del log[:-helper.CHAT_KEEP_TURNS]
+
+    def narrator_page(self, pid: str, offset: int | None = None, limit: int = 24) -> dict:
+        """返回指定区间的说书人对话；offset 从 0 开始，省略时取尾部一页。"""
+        log = self.estate.get("narrator", {}).get(pid, [])
+        total = len(log)
+        start = max(0, total - limit) if offset is None else max(0, min(offset, total))
+        end = min(total, start + limit)
+        return {"log": log[start:end], "total": total, "offset": start,
+                "limit": limit, "has_more": start > 0}
 
     def believed_team(self, pid: str) -> str:
         return self._believed_team(self.p(pid))
@@ -1219,6 +1225,12 @@ class Game:
 
     def start_vote(self) -> None:
         nom = self.current_nom
+        # 只允许从「全部辩护结束」或「上一笔投票关闭」进入。兼容旧存档时仍要求
+        # 当前提名存在，并防止同一笔投票被重复初始化。
+        if nom is None or self.phase not in ("defense", "vote"):
+            raise GameError("现在不能开始投票。")
+        if nom["nominator"] in nom["votes"]:
+            raise GameError("这笔投票已经开始。")
         nominee = self.p(nom["nominee"])
         # 官方「提名 · 运作方式」：「被提名的玩家由提名他的人来提名……提名者必须投票
         # 给他提名的人。」所以提名者的赞成票在这里直接记上：他不需要、也不会再看到
@@ -1480,6 +1492,12 @@ class Game:
         if task:
             task = {k: v for k, v in task.items() if k not in ("answer", "response")}
         remaining = self.remaining()
+        narrator = self.narrator_page(pid, limit=helper.CHAT_CONTEXT_MESSAGES)
+        priority = {
+            "edition": ed.id,
+            "first": [{"id": cid, "name": ed.roles[cid].name} for cid in ed.first_order],
+            "other": [{"id": cid, "name": ed.roles[cid].name} for cid in ed.other_order],
+        }
         view = {
             "game": {"code": self.code, "edition": {"id": ed.id, "name": ed.name},
                      "anon_chat": bool(self.settings.get("anon_chat", 0)),
@@ -1510,8 +1528,11 @@ class Game:
                    # 的卡（每天一次、带一条「去跟谁聊」的建议），和聊天框功能重复，去掉了。
                    # Read the log without setdefault: building a view must not dirty the game.
                    "narrator": {"on": self.helper_llm and helper.can_chat(self, me),
-                                "log": self.estate.get("narrator", {}).get(pid, [])}},
+                                "log": narrator["log"], "total": narrator["total"],
+                                "has_more": narrator["total"] > len(narrator["log"])}},
             "task": task,
+            "priority": priority,
+            "capabilities": {"night_chat": True, "priority": True},
             "room": self.room, "layout": self.layout,
             "players": [{"id": p.id, "name": p.name, "seat": p.seat, "alive": self._public_alive(p),
                          "ghost_vote": p.ghost_vote, "connected": p.connected,

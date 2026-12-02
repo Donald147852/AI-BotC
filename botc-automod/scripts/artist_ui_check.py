@@ -17,6 +17,8 @@ import urllib.request
 
 from playwright.async_api import async_playwright
 
+from e2e_helpers import close_feature, join_from_list, open_feature
+
 OUT = sys.argv[1]
 
 
@@ -69,10 +71,7 @@ async def main():
             code = (await host.inner_text(".top .code")).strip()
             await host.click('[data-act="pref"][data-k="edition"][data-v="snv"]')
             for pg, n in zip(pages[1:], names[1:]):
-                await pg.fill("#name", n)
-                await pg.fill("#code", code)
-                await pg.click('[data-act="joincode"]')
-                await pg.wait_for_selector(".map")
+                await join_from_list(pg, code, name=n)
             await host.click('[data-act="seats"][data-d="-1"]')
             for i, pg in enumerate(pages):
                 await pg.click(f'.seat.empty[data-seat="{i}"]')
@@ -111,22 +110,16 @@ async def main():
                     print(f"  {n} 卡在：{head} | {body}")
                 await host.screenshot(path=f"{OUT}/night_stuck.png", full_page=True)
             try:
-                await jess.click('[data-act="tab"][data-v="town"]')
+                await jess.wait_for_selector("#da-artist-text", timeout=10000)
             except Exception as e:
-                # 点「城镇」这一步以前也是一撞超时就退出，看不出卡在哪儿。把 Jess 屏幕上
-                # 到底有什么、那个按钮算什么尺寸打出来——夜里没走完、页面被模态挡住、
-                # 尺寸为 0，三种原因的处理方式完全不同。
-                print("CLICK FAILED:", repr(e)[:200])
+                # 点「城镇」这一步以前也是一撞超时就退出，看不出卡在哪儿。现在默认页就是城镇，
+                # 仍把屏幕上到底有什么、弹窗是否打开打出来，方便定位夜晚没走完或页面被模态挡住。
+                print("ARTIST BOX FAILED:", repr(e)[:200])
                 print("STATE:", await jess.evaluate(
-                    "JSON.stringify({phase: S.game.phase, stage: S.game.stage, tab: ui.tab, "
+                    "JSON.stringify({phase: S.game.phase, stage: S.game.stage, "
                     "role: S.me.role && S.me.role.id, alive: S.me.alive, night: !!document.querySelector('.night'), "
-                    "modal: !!document.querySelector('.modal'), body: document.body.scrollHeight})"))
-                btn = jess.locator('[data-act="tab"][data-v="town"]')
-                print("TAB COUNT:", await btn.count(),
-                      "BOX:", await btn.first.bounding_box(),
-                      "VISIBLE:", await btn.first.is_visible())
-                print("HTML:", (await jess.inner_html("#app"))[-700:])
-                await jess.screenshot(path=f"{OUT}/tab_stuck.png", full_page=True)
+                    "modal: !!document.querySelector('.feature-modal'), body: document.body.scrollHeight})"))
+                await jess.screenshot(path=f"{OUT}/town_stuck.png", full_page=True)
                 raise
             if not await jess.locator("#da-artist-text").count():
                 t = await jess.inner_text("#app")
@@ -149,12 +142,12 @@ async def main():
             await jess.screenshot(path=f"{OUT}/a2_artist_reading.png", full_page=True)
             await jess.click('[data-act="artistask"]')
             await jess.wait_for_timeout(600)
-            await jess.click('[data-act="tab"][data-v="me"]')
+            await open_feature(jess, "me")
             text = await jess.inner_text("#app")
             if "Kofi是邪恶的" not in text:
                 bad.append("笔记本里没有说书人的回答「Kofi是邪恶的」")
             await jess.screenshot(path=f"{OUT}/a3_notebook.png", full_page=True)
-            await jess.click('[data-act="tab"][data-v="town"]')
+            await close_feature(jess)
             await jess.screenshot(path=f"{OUT}/a4_town_path.png")
             print("page errors:", errors or "none")
             bad += [f"page error: {e}" for e in errors]

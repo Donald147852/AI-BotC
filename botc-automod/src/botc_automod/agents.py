@@ -193,10 +193,9 @@ def _day(game: Game, now: float, rng: random.Random, speak: Speak) -> bool:
             if not a.get("forced"):
                 if key == "savant" or (kind == "guesses" and game.day == 1):
                     pass
-                elif (key == "slayer" and game.day > 1
-                      and _claim(game, p, rng) == "猎手" and rng.random() < 0.05):
-                    # 猎手第 1 天不开枪：官方规则允许但策略上太蠢，5% 概率命中恶魔更蠢。
-                    # 真实玩家通常等到第 2 天有信息后再开枪。
+                elif (key == "slayer" and game.day > 1 and rng.random() < 0.05):
+                    # day_actions 已保证只有真实且能力正常的猎手会拿到这个动作；
+                    # Agent 不再额外依赖「声称自己是猎手」，避免角色变化后误判。
                     pass
                 else:
                     continue

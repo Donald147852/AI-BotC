@@ -161,3 +161,33 @@ def test_every_character_has_a_card_and_an_almanac_entry(edition):
         if not R.wiki.get(rid, {}).get("summary") and not role.ability:
             missing.append(f"{edition}/{rid}: 角色页没有词条")
     assert not missing, "\n".join(missing)
+
+
+def test_retired_entry_points_are_really_removed():
+    """旧入口不能只靠 CSS 藏起来，否则脚本和缓存都能再次点到。"""
+    src = APP.read_text(encoding="utf-8")
+    index = (APP.parent / "index.html").read_text(encoding="utf-8")
+    for old in ('data-act="joincode"', 'data-act="tab"', 'data-act="arcade"',
+                "Arcade.", "ui.tab", "夜晚不能聊天"):
+        assert old not in src, f"前端仍残留旧入口：{old}"
+    assert 'id="code"' not in src
+    assert "arcade.js" not in index
+
+
+def test_settings_fan_and_feature_modal_are_wired():
+    src = APP.read_text(encoding="utf-8")
+    for required in ('id="settings-button"', "function settingsFan()", "function featureModal()",
+                     'data-act="feature"', 'data-act="closefeature"', "ui.settingsOpen", "ui.modal"):
+        assert required in src, f"设置菜单缺少：{required}"
+    css = (APP.parent / "style.css").read_text(encoding="utf-8")
+    assert "rgba(0, 0, 0, .25)" in css
+    assert ".feature-backdrop" in css and ".settings-fan" in css
+
+
+def test_night_chat_and_priority_are_reachable():
+    src = APP.read_text(encoding="utf-8")
+    assert 'data-v="chat">聊天' in src
+    assert '["priority", "技能优先级"]' in src
+    assert "function priorityView()" in src
+    assert "S.priority" in src
+    assert 'data-act="sendchat"' in src

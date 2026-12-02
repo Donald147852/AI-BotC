@@ -12,9 +12,9 @@ const toastEl = document.getElementById("toast");
 let S = null;               // latest state from the server
 let ws = null, wsTries = 0, wsOpen = false;
 let almanac = null;
-const ui = { tab: "me", picks: [], taskId: null, nominate: null, form: {}, editions: null,
-             grid: null, lastLog: 0, seenTask: null, pendingRender: false, voice: null,
-             result: false };
+const ui = { modal: null, page: "town", settingsOpen: false, picks: [], taskId: null, nominate: null,
+             form: {}, editions: null, narratorHistory: [], narratorTotal: 0,
+             grid: null, lastLog: 0, seenTask: null, pendingRender: false, voice: null, result: false };
 
 // ---------- helpers ----------
 const esc = s => String(s ?? "").replace(/[&<>"']/g, c =>
@@ -32,7 +32,7 @@ const tokens = {
 };
 const ICON = {
   trash: `<svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true"><path fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" d="M4 7h16M10 11v6M14 11v6M6 7l1 13h10l1-13M9 7V4h6v3"/></svg>`,
-  star: `<svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true"><path fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round" d="M12 3l2.7 5.6 6.1.9-4.4 4.3 1 6.1L12 17l-5.4 2.9 1-6.1-4.4-4.3 6.1-.9z"/></svg>`,
+  gear: `<svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true"><path fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" d="M12 8a4 4 0 1 0 0 8 4 4 0 0 0 0-8zm-2-5h4l.7 2.5 2.1 1.2 2.5-.7 2 3.4-1.8 1.9v2.4l1.8 1.9-2 3.4-2.5-.7-2.1 1.2L14 22h-4l-.7-2.5-2.1-1.2-2.5.7-2-3.4 1.8-1.9v-2.4L2.7 9.4l2-3.4 2.5.7 2.1-1.2z"/></svg>`,
   folder: `<svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true"><path fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round" d="M3 6.5A1.5 1.5 0 0 1 4.5 5H9l2 2.5h8.5A1.5 1.5 0 0 1 21 9v9.5a1.5 1.5 0 0 1-1.5 1.5h-15A1.5 1.5 0 0 1 3 18.5z"/></svg>`,
 };
 // A pop-up that asks a yes/no question. Resolves true for yes.
@@ -365,11 +365,29 @@ function feelCard() {
       在主持页和清晨播报页点 🔊 就会念。iPhone 的浏览器无法触发震动，
       而且它们的静音开关会把提示音和配音一起静掉。</p></div>`;
 }
-// A pop-up at the top of the screen. Tapping it opens the chat.
+// 打开右上角设置里的功能弹窗；草稿和聊天对象都留在 ui 中。
+function openFeature(key) {
+  ui.settingsOpen = false;
+  ui.modal = key;
+  if (key === "me") { ui.logBadge = false; ui.lastLog = S.me.log.length; }
+  ui.focusFeature = true;
+  render();
+}
+function closeFeature(restoreFocus = true) {
+  const active = document.activeElement;
+  if (active && app.contains(active) && /^(INPUT|SELECT|TEXTAREA)$/.test(active.tagName)) active.blur();
+  ui.modal = null;
+  ui.settingsOpen = false;
+  render();
+  if (restoreFocus) requestAnimationFrame(() => document.getElementById("settings-button")?.focus());
+}
+// 新消息提示：点击后直接打开对应聊天弹窗，夜晚也能看到。
 function popup(text, thread) {
   let el = document.getElementById("popup");
-  if (!el) { el = document.createElement("button"); el.id = "popup"; document.body.appendChild(el);
-             el.addEventListener("click", () => { el.hidden = true; ui.tab = "chat"; ui.thread = el.dataset.thread || ""; render(); }); }
+  if (!el) {
+    el = document.createElement("button"); el.id = "popup"; document.body.appendChild(el);
+    el.addEventListener("click", () => { el.hidden = true; openFeature("chat"); ui.thread = el.dataset.thread || ""; render(); });
+  }
   el.textContent = text; el.dataset.thread = thread; el.hidden = false;
   clearTimeout(popup.t); popup.t = setTimeout(() => (el.hidden = true), 4000);
 }
@@ -385,7 +403,7 @@ function chatCues(prev) {
   const f = feel.get();
   for (const m of msgs.filter(m => m.id > (ui.chatTop || 0) && m.from !== S.me.id)) {
     const thread = threadOf(m);
-    if (ui.tab === "chat" && (ui.thread || "") === thread) continue;   // already on screen
+    if (ui.modal === "chat" && (ui.thread || "") === thread) continue;   // 已经在这个聊天窗口里
     if (!m.to) {
       if (f.popups) popup(`${sender(m)}: ${m.text}`, "");
       cue("chat");
@@ -431,8 +449,6 @@ function connect() {
 function gameOver() {
   session.clear();
   ui.result = true;
-  // 正在打善恶值游戏厅的话也得收：游戏厅的计时器不该在一局已经没了的棋后面继续跑。
-  if (ui.arcade) { Arcade.stop(); ui.arcade = false; }
   try { ws && ws.close(); } catch {}
   render();
 }
@@ -468,12 +484,19 @@ function onState(state) {
       else if (ph === "ended") cue("end");
     }
   }
-  if (prev?.game.phase === "lobby" && S.game.phase !== "lobby") { ui.tab = S.me.storyteller ? "grim" : "me"; keepAwake(); }
-  if (!prev && S.me.storyteller && ui.tab === "me") ui.tab = "grim";
+  if (prev?.game.phase === "lobby" && S.game.phase !== "lobby") {
+    ui.modal = null; ui.settingsOpen = false;
+    ui.page = S.me.storyteller ? "grim" : "town";
+    keepAwake();
+  }
+  if (!prev) {
+    ui.page = S.me.storyteller ? "grim" : "town";
+    syncNarratorHistory();
+  }
   chatCues(prev);
   planScares();
-  if (S.me.log.length > ui.lastLog && ui.tab !== "me") ui.logBadge = true;
-  if (ui.tab === "me") ui.lastLog = S.me.log.length;
+  if (S.me.log.length > ui.lastLog && ui.modal !== "me") ui.logBadge = true;
+  if (ui.modal === "me") ui.lastLog = S.me.log.length;
   render();
 }
 
@@ -499,30 +522,28 @@ function render() {
     // 但最后一帧状态还在，魔典要能看。
     if (S && ui.result) { app.innerHTML = resultView(); return; }
     if (ui.view === "archive") { app.innerHTML = archiveView(); return; }
-    if (ui.view === "arcade") { Arcade.render(); return; }
     app.innerHTML = homeView(); loadGames(); return;
   }
   if (!S) { app.innerHTML = `<div class="card">正在连接…</div>`; return; }
   const g = S.game;
-  if (ui.arcade) {
-    if (!arcadeOpen()) { Arcade.stop(); ui.arcade = false; }
-    else { Arcade.render(); callBar(); return; }
-  }
-  callBar();
-  const overlay = (g.phase === "night" && !S.me.storyteller) || g.stage === "narration";  // those screens show their own copy
+  const overlay = (g.phase === "night" && !S.me.storyteller) || g.stage === "narration";
   let html = topBar() + (overlay ? "" : rejoinBanner());
   if (g.phase === "lobby") html += lobbyView();
   else {
-    // 结算只在「服务器还没来得及收房间」的这一瞬走这里：4006 的关闭帧随后就到，
-    // 屏幕会换成 resultView()。留这一句是为了关闭帧万一没送到时，房间里也看得见结局。
     if (g.phase === "ended") html += resultCard();
-    html += ({ me: meView, grim: grimView, town: townView, almanac: almanacView, log: logView, host: hostView,
-               chat: chatView }[ui.tab] || meView)();
-    html += tabsView();
+    const pages = { me: meView, grim: grimView, town: townView, almanac: almanacView,
+                    log: logView, host: hostView, chat: chatView };
+    html += (pages[ui.page] || townView)();
     if (g.phase === "night" && !S.me.storyteller) html += nightView();
     if (g.phase === "day" && g.stage === "narration" && S.narration) html += dawnView();
   }
+  html += (ui.settingsOpen && !ui.modal ? '<button class="fan-backdrop" data-act="settings" aria-label="收起设置菜单" tabindex="-1"></button>' : "")
+    + settingsFan() + featureModal();
   app.innerHTML = html;
+  if (ui.focusFeature) {
+    ui.focusFeature = false;
+    requestAnimationFrame(() => document.getElementById("feature-close")?.focus());
+  }
   const box = document.getElementById("msgs");
   if (box) box.scrollTop = box.scrollHeight;
   const talk = document.getElementById("narrator-log");
@@ -531,38 +552,6 @@ function render() {
 }
 document.addEventListener("focusout", () => setTimeout(() => ui.pendingRender && render(), 0));
 
-// The karma arcade in a game: open in every phase. When the game needs the player,
-// a bar over the arcade calls them back (callBar).
-const arcadeOpen = () => !S.me.storyteller;
-function gameCall() {
-  const g = S.game, me = S.me, cur = S.day.current;
-  if (S.task) return "你的夜晚行动在等你。";
-  if (g.stage === "narration" && S.narration?.narrator === me.id) return "你是说书人：来讲清晨的故事。";
-  if (g.phase === "defense" && cur?.nominee === me.id) return "你被提名了：为自己辩护。";
-  if (g.phase === "nominations" && S.day.asking === me.id && me.alive
-      && !S.day.nominators.includes(me.id)) return "现在轮到你决定要不要提名。";
-  if (g.phase === "vote" && cur && me.seat != null && (me.alive || me.ghost_vote)
-      && cur.my_vote == null && !cur.auto) return `对 ${nameOf(cur.nominee)} 投票。`;
-  return null;
-}
-function callBar() {
-  let bar = document.getElementById("arc-call");
-  const text = ui.arcade ? gameCall() : null;
-  document.body.classList.toggle("has-call", !!text);
-  if (!text) { bar?.remove(); ui.callText = null; return; }
-  if (!bar) {
-    bar = document.createElement("div"); bar.id = "arc-call"; bar.className = "arc-call";
-    bar.addEventListener("click", ev => { if (ev.target.closest("button")) { Arcade.stop(); ui.arcade = false; render(); } });
-    document.body.appendChild(bar);
-  }
-  if (ui.callText !== text) {
-    ui.callText = text;
-    bar.innerHTML = `<span>${esc(text)}</span><button class="primary">回到对局</button>`;
-    if (navigator.vibrate && feel.get().vibrate) navigator.vibrate([120, 80, 120]);
-  }
-}
-const arcadeButton = () => !S.me.storyteller && arcadeOpen()
-  ? `<button class="linkish arcade-link" data-act="arcade">${ICON.star}<span>善恶值游戏厅</span></button>` : "";
 
 function topBar() {
   const g = S.game;
@@ -577,7 +566,10 @@ function topBar() {
   if (g.phase === "night" && g.stage.startsWith("review")) sub = "说书人正在结算夜晚";
   return `<div class="top"><div class="phase">${esc(g.label)} <span class="code">${esc(g.code)}</span>
     <small>${esc(sub)}${wsOpen ? "" : ' <span class="conn">已断线</span>'}</small></div>
-    <div id="timer" class="timer"></div></div>`;
+    <div id="timer" class="timer"></div>
+    <button id="settings-button" class="settings-button" data-act="settings" aria-label="打开设置菜单"
+      aria-expanded="${ui.settingsOpen ? "true" : "false"}" aria-controls="settings-fan">${ICON.gear}<span>设置</span>${
+      unread().total ? '<span class="badge"></span>' : ""}</button></div>`;
 }
 function drawTimer() {
   const el = document.getElementById("timer");
@@ -596,16 +588,14 @@ function homeView() {
     <input id="name" maxlength="24" autocomplete="nickname" placeholder="桌上其他人看到的名字" value="${esc(ui.name || "")}">
   </div>
   <div class="card stack">
-    <h3><label for="code">加入对局</label></h3>
-    <input id="code" maxlength="4" placeholder="房间码，例如 KQTR" autocapitalize="characters" style="text-transform:uppercase">
+    <h3>加入对局</h3>
+    <p class="small muted">直接点击下面的一间房间，不用再输入房间码。</p>
     <div id="games" class="stack"></div>
   </div>
   <div class="home-actions">
-    <button class="primary join" data-act="joincode">加入</button>
     <button class="big" data-act="host">开一局新的</button>
     <div class="row home-links">
-      <button class="linkish" data-act="archive">${ICON.folder}<span>档案</span></button>
-      <button class="linkish" data-act="arcade">${ICON.star}<span>善恶值游戏厅</span></button></div>
+      <button class="linkish" data-act="archive">${ICON.folder}<span>档案</span></button></div>
   </div>`;
 }
 async function loadGames() {
@@ -744,8 +734,8 @@ function lobbyView() {
   let html = "";
   if (me.is_host) {
     html += `<div class="card row"><img class="qr" alt="加入对局用的二维码" src="/api/qr?url=${encodeURIComponent(joinUrl)}">
-      <div class="grow"><h3>邀请玩家</h3><p>在同一个 Wi-Fi 下打开 <b>${esc(joinUrl)}</b>，然后输入房间码
-      <span class="code">${esc(g.code)}</span>。</p></div></div>`;
+      <div class="grow"><h3>邀请玩家</h3><p>在同一个 Wi-Fi 下打开 <b>${esc(joinUrl)}</b>，
+      在首页的房间里直接点击加入。</p></div></div>`;
   }
   if (me.is_host) {
     if (!ui.editions) api("/api/editions").then(e => { ui.editions = e; render(); }).catch(() => {});
@@ -792,7 +782,6 @@ function lobbyView() {
     ${me.is_host && !p.is_host ? `<button class="danger" data-act="kick" data-pid="${p.id}">移出</button>` : ""}</li>`).join("")}</ul></div>`;
   if (me.is_host) html += hostLobby(seated);
   else html += `<p class="muted">等主持人开始对局。</p>`;
-  html += `<div class="center">${arcadeButton()}</div>` + feelCard();
   html += `<button class="danger" data-act="leave">离开这个对局</button>`;
   return html;
 }
@@ -820,7 +809,7 @@ function helperCard() {
   const people = S.players.filter(p => p.seat != null || S.game.phase === "lobby");
   return `<div class="card stack"><h3>和说书人聊聊</h3>
     <div class="seg">${b(0, "关")}${b(1, "只给新手")}${b(2, "所有人")}</div>
-    <p class="small muted">玩家在「我」这一页和说书人闲聊，不限次数，说书人记得前面聊过什么。
+    <p class="small muted">玩家在「设置 → 我」里和说书人闲聊，不限次数，说书人记得近期对话。
       它不知道任何秘密，也不会点名玩家，更不会告诉你谁是邪恶方。</p>
     ${m === 1 ? `<p>点选正在学习的玩家：</p><div class="choice">${people.map(p =>
       `<button class="${h.learners.includes(p.id) ? "sel" : ""}" data-act="learner" data-pid="${p.id}"
@@ -850,16 +839,44 @@ function keywordCard() {
 // （向说书人要一个提示），功能重叠，去掉了——只剩这一张聊天卡。
 // Small talk with the narrator: not counted against anything, and it remembers the
 // earlier turns, so a follow-up question works. It knows no secrets and never names anyone.
+// 服务端只广播最近一页；本地把新消息追加到已加载的完整记录，不截断持久化历史。
+function syncNarratorHistory() {
+  const n = S?.me?.narrator;
+  if (!n) { ui.narratorHistory = []; ui.narratorTotal = 0; ui.narratorGame = null; return; }
+  const log = n.log || [], total = n.total ?? log.length;
+  if (ui.narratorGame !== S.game.code || ui.narratorTotal == null || total < ui.narratorTotal || !ui.narratorHistory.length) {
+    ui.narratorHistory = [...log]; ui.narratorGame = S.game.code;
+  } else {
+    const added = total - ui.narratorTotal;
+    if (added > 0) ui.narratorHistory = [...ui.narratorHistory, ...log.slice(-added)].slice(-total);
+  }
+  ui.narratorTotal = total;
+}
+async function loadNarratorEarlier() {
+  const s = session.get();
+  if (!s || ui.narratorBusy) return;
+  const offset = Math.max(0, ui.narratorTotal - ui.narratorHistory.length);
+  if (!offset) return;
+  ui.narratorBusy = true; render();
+  try {
+    const r = await api(`/api/games/${encodeURIComponent(s.code)}/narrator?token=${encodeURIComponent(s.token)}&offset=${Math.max(0, offset - 100)}&limit=100`);
+    ui.narratorHistory = [...(r.log || []), ...ui.narratorHistory].slice(-ui.narratorTotal);
+  } catch (e) { toast(e.message); }
+  ui.narratorBusy = false; render();
+}
 function narratorCard() {
   const n = S.me.narrator;
   if (!n || !n.on) return "";
-  const log = n.log || [];
+  syncNarratorHistory();
+  const log = ui.narratorHistory, older = Math.max(0, ui.narratorTotal - log.length);
   return `<div class="card stack"><h3>和说书人聊聊</h3>
-    <p class="small muted">不限次数，说书人记得你们前面聊过什么。它不知道任何秘密，也不会点名玩家。</p>
+    <p class="small muted">不限次数，说书人记得近期对话。它不知道任何秘密，也不会点名玩家。</p>
+    ${older ? `<button class="small" data-act="narrator-earlier" ${ui.narratorBusy ? "disabled" : ""}>${
+      ui.narratorBusy ? "正在载入…" : `加载更早的 ${Math.min(100, older)} 条消息`}</button>` : ""}
     ${log.length ? `<div class="msgs narrator" id="narrator-log">${log.map(m =>
       `<div class="msg ${m.role === "user" ? "mine" : ""}">${esc(m.content)}</div>`).join("")}</div>` : ""}
     <div class="row"><input id="narrator-q" class="grow" maxlength="200" placeholder="想问什么？"
-      ${ui.narratorBusy ? "disabled" : ""}>
+      value="${esc(fv("narrator-q"))}" ${ui.narratorBusy ? "disabled" : ""}>
     <button class="primary" data-act="narrator"${ui.narratorBusy ? " disabled" : ""}>${
       ui.narratorBusy ? "说书人正在想…" : "发送"}</button></div></div>`;
 }
@@ -913,16 +930,58 @@ function hostLobby(seated) {
   return html;
 }
 
-// ---------- game tabs ----------
-function tabsView() {
-  const tabs = S.me.storyteller ? [["grim", "魔典"], ["town", "城镇"], ["almanac", "角色"], ["log", "日志"]]
-                                : [["me", "我"], ["town", "城镇"], ["almanac", "角色"], ["log", "日志"]];
-  tabs.push(["chat", "聊天"]);
-  if (S.me.is_host) tabs.push(["host", "主持"]);
-  return `<nav class="tabs${tabs.length > 5 ? " many" : ""}">${tabs.map(([k, l]) => `<button class="${ui.tab === k ? "on" : ""}" data-act="tab" data-v="${k}">${l}${
-    k === "me" && ui.logBadge ? '<span class="badge"></span>' : ""}${
-    k === "chat" && ui.tab !== "chat" && unread().total ? '<span class="badge"></span>' : ""}${
-    k === "town" && ["nominations", "vote", "defense"].includes(S.game.phase) && ui.tab !== "town" ? '<span class="badge"></span>' : ""}</button>`).join("")}</nav>`;
+// ---------- 右上角设置：扇形菜单与功能弹窗 ----------
+function settingsItems() {
+  const items = S.me.storyteller
+    ? [["grim", "魔典"], ["town", "城镇"], ["almanac", "角色"], ["log", "日志"]]
+    : [["me", "我"], ["town", "城镇"], ["almanac", "角色"], ["log", "日志"]];
+  items.push(["chat", "聊天"], ["settings", "本机设置"], ["priority", "技能优先级"]);
+  if (S.me.is_host) items.push(["host", S.game.phase === "lobby" ? "主持大厅" : "主持游戏"]);
+  return items;
+}
+function settingsFan() {
+  if (!ui.settingsOpen || ui.modal) return "";
+  const items = settingsItems();
+  // 320px 屏幕上预先排好的扇形坐标：交替内外弧，任意两个按钮都不重叠。
+  const layouts = {
+    7: [[110, 134], [120, 100], [189, 107], [173, 56], [192, 24], [240, 74], [260, 20]],
+    8: [[110, 134], [186, 131], [166, 99], [166, 66], [174, 34], [234, 99], [241, 66], [260, 20]],
+  };
+  const points = layouts[items.length] || layouts[8];
+  const buttons = items.map(([key, label], i) => {
+    const [x, y] = points[i];
+    const badge = key === "chat" && unread().total ? '<span class="badge"></span>'
+      : key === "me" && ui.logBadge ? '<span class="badge"></span>'
+      : key === "town" && ["nominations", "defense", "vote"].includes(S.game.phase) ? '<span class="badge"></span>' : "";
+    return `<button class="fan-item${key === "host" ? " fan-host" : ""}" data-act="feature" data-v="${key}"
+      style="left:${x}px;top:${y}px" role="menuitem">${esc(label)}${badge}</button>`;
+  }).join("");
+  return `<div id="settings-fan" class="settings-fan" role="menu" aria-label="功能菜单">
+    <button class="fan-center" data-act="settings" aria-label="收起设置菜单">${ICON.gear}</button>${buttons}</div>`;
+}
+function priorityView() {
+  const p = S.priority;
+  if (!p) return `<div class="card">正在载入角色技能优先级…</div>`;
+  const column = (title, rows) => `<div class="priority-col"><h3>${title}</h3><ol>${(rows || []).map(r =>
+    `<li><b>${esc(r.name)}</b> <span class="muted small">${esc(r.id)}</span></li>`).join("")}</ol></div>`;
+  return `<div class="card stack"><h2>角色技能优先级</h2>
+    <p class="muted small">${esc(EDITION_ZH[p.edition] || p.edition)} · 这是说书人结算夜晚能力的顺序，不代表玩家必须同时操作。</p>
+    <div class="priority-grid">${column("首夜顺序", p.first)}${column("其他夜晚顺序", p.other)}</div></div>`;
+}
+function featureModal() {
+  if (!ui.modal) return "";
+  const labels = { me: "我", grim: "魔典", town: "城镇", almanac: "角色", log: "日志",
+                   chat: "聊天", settings: "本机设置", priority: "角色技能优先级", host: "主持游戏" };
+  const views = { me: meView, grim: grimView, town: townView, almanac: almanacView, log: logView,
+                  chat: chatView, settings: feelCard, priority: priorityView };
+  const body = ui.modal === "host" && S.game.phase === "lobby"
+    ? hostLobby(S.players.filter(p => p.seat != null).length) + scareCard() + helperCard()
+    : (views[ui.modal] || hostView)();
+  return `<div class="feature-backdrop"><section class="feature-modal" role="dialog"
+    aria-modal="true" aria-labelledby="feature-title"><header class="feature-head">
+    <h2 id="feature-title">${esc(labels[ui.modal] || "功能")}</h2>
+    <button id="feature-close" data-act="closefeature" aria-label="关闭功能弹窗">✕</button></header>
+    <div class="feature-body">${body}</div></section></div>`;
 }
 
 function roleCard(r, team = r.team) {
@@ -950,12 +1009,10 @@ function meView() {
     <p>这些善良角色不在场，因此可以安全地伪装成它们：<b>${me.bluffs.map(esc).join("、")}</b>。</p></div>`;
   html += `<div class="card"><p>你<b>${me.alive ? "存活" : "已死亡"}</b>。
     ${me.karma != null ? `善恶值：<b>${me.karma > 0 ? "+" : ""}${me.karma}</b>。` : ""}
-    ${me.alive ? "" : me.ghost_vote ? "你还有一票亡者票。" : "你已经用掉了亡者票。"}</p>
-    ${arcadeButton()}</div>`;
+    ${me.alive ? "" : me.ghost_vote ? "你还有一票亡者票。" : "你已经用掉了亡者票。"}</p></div>`;
   html += keywordCard() + narratorCard();
   html += `<div class="card"><h3>你的笔记本</h3><p class="small muted">说书人私下告诉过你的一切。</p>
     <ul class="log">${[...me.log].reverse().map(e => `<li><span class="lbl">${esc(e.label)}</span>${esc(e.text)}</li>`).join("")}</ul></div>`;
-  html += feelCard();
   if (me.annoy) html += `<button class="big egg" data-act="annoy">逗逗 Tommy？</button>`;
   return html;
 }
@@ -964,7 +1021,10 @@ function townView() {
   const g = S.game, d = S.day, me = S.me;
   let html = `<div class="card">${seatMap({ act: "player" })}
     <p class="small muted">★ 主持 · ● 还剩一票亡者票 · 红圈：即将死亡${d.needed ? ` · 处决需要 ${d.needed} 票` : ""}${
-      d.current?.votes ? " · 💀 投票处决 · ➖ 弃权（不处决）" : ""}</p></div>`;
+      d.current?.votes ? " · 💀 投票处决 · ➖ 弃权（不处决）" : ""}</p>
+    <p class="day-progress"><span class="${g.phase === "nominations" ? "now" : ""}">① 逐人询问</span> →
+      <span class="${g.phase === "defense" ? "now" : ""}">② 全部辩护</span> →
+      <span class="${g.phase === "vote" ? "now" : ""}">③ 按提名顺序投票</span></p></div>`;
   if (g.phase === "vote" && d.current && me.seat != null) html += voteCard();
   if (g.phase === "defense" && d.current)
     html += `<div class="card"><h2>${esc(nameOf(d.current.nominator))} 提名 ${esc(nameOf(d.current.nominee))}</h2>
@@ -1136,7 +1196,7 @@ function resultCard() {
     <button data-act="leave">离开并回到首页</button></div>`;
 }
 
-// 结算屏：一局打完之后的落点。以前这里是房间里的一个卡片，下面还挂着 Tab、计时器、
+// 结算屏：一局打完之后的落点。以前这里是房间里的一个卡片，下面还挂着菜单和计时器，
 // 「离开这个对局」——手机留在一间什么都没法做的房里，重开 App 也还是它。现在房间在
 // 服务器上就收了（server.release → 4006），这一屏是独立的：看魔典，然后回首页，
 // 或者（房主）直接开下一局。记录在「档案 · 已结束」里，随时能导出。
@@ -1223,17 +1283,15 @@ function grimView() {
 }
 
 // ---------- night ----------
-// The night screen is a full-page overlay (.night in style.css), so the tabs —
-// and with them the "me" page holding the character card — are unreachable all
-// night. But the character is dealt at the start of night 1, so a player would
-// meet their first task without ever being told who they are. Show it here
-// instead: night 1 asks for an acknowledgement first, the way the storyteller
-// shows the character token, and every night keeps a one-line reminder.
+// 夜晚任务是全屏遮罩，但右上角设置和功能弹窗始终位于它之上。
+// 首夜先展示角色卡，之后每夜保留一行身份提示；玩家也能随时从设置查看角色和聊天。
 function nightRoleLine() {
   const me = S.me;
   if (!me.role) return "";
   return `<div class="nightrole"><span class="type">${TYPE_ZH[me.role.type] || esc(me.role.type)}</span>
-    <b>${esc(me.role.name)}</b><span class="small muted">${esc(me.role.ability)}</span></div>`;
+    <b>${esc(me.role.name)}</b><span class="small muted">${esc(me.role.ability)}</span></div>
+    <div class="row night-shortcuts"><button data-act="feature" data-v="chat">聊天</button>
+      <button data-act="feature" data-v="me">查看角色</button></div>`;
 }
 
 function nightIntro() {
@@ -1300,15 +1358,14 @@ function chatView() {
   const anonIn = (S.chat || []).some(m => m.to && !m.from);
   const chip = (id, label) => `<button class="${t === id ? "sel" : ""}" data-act="thread" data-v="${id}">${esc(label)}${
     u[id] ? ` <span class="count">${u[id]}</span>` : ""}</button>`;
-  const night = S.game.phase === "night";
-  return `<div class="card stack"><h3>聊天</h3>
+  return `<div class="card stack"><h3>聊天${S.game.phase === "night" ? " · 夜晚也可以沟通" : ""}</h3>
     <div class="threads">${chip("", "所有人")}${anonIn ? chip("anon", "匿名") : ""}${people.map(p => chip(p.id, p.name + (p.agent ? "（Agent）" : ""))).join("")}</div>
     <p class="small muted">${t === "anon" ? "有人匿名发给你的私聊。你无法回复。"
       : t ? `与 ${esc(nameOf(t))} 的私聊。别人看不到这些消息。` : "本局所有人都能看到这些消息。"}</p>
     <div class="msgs" id="msgs">${msgs.length ? msgs.map(m => `<div class="msg${m.from === S.me.id ? " mine" : ""}">
       <span class="lbl">${esc(sender(m))} · ${esc(m.label)}</span>${esc(m.text)}</div>`).join("")
       : `<p class="muted small">还没有消息。</p>`}</div>
-    ${night ? `<p class="muted">夜晚不能聊天。天亮再聊。</p>` : t === "anon" ? ""
+    ${t === "anon" ? ""
       : `<div class="row"><input id="chat-text" class="grow" maxlength="300" placeholder="${t ? "私聊消息" : "发给大家"}"
           value="${esc(ui.form["chat-text"] || "")}"><button class="primary" data-act="sendchat">发送</button></div>
         ${S.game.anon_chat ? `<label class="row small"><input type="checkbox" id="chat-anon" ${ui.anon ? "checked" : ""}
@@ -1343,22 +1400,19 @@ function dawnView() {
 
 // ---------- actions ----------
 app.addEventListener("click", async ev => {
+  if (ev.target.classList.contains("feature-backdrop")) { closeFeature(); return; }
   const b = ev.target.closest("[data-act]");
   if (!b || b.disabled) return;
   const d = b.dataset, act = d.act;
   try {
     switch (act) {
-      case "host": case "joincode": case "join": {
+      case "host": case "join": {
         const name = document.getElementById("name")?.value.trim();
-        const back = act === "join" && tokens.all().length;   // this browser may hold a seat in that game
+        const back = act === "join" && tokens.all().length;   // 这个浏览器可能已经在这局里有座位
         if (!name && !back) { toast("先填一下你的名字。"); document.getElementById("name")?.focus(); return; }
         let r;
         if (act === "host") r = await api("/api/games", { name });
-        else {
-          const code = act === "join" ? d.code : document.getElementById("code").value.trim().toUpperCase();
-          if (!code) return toast("输入对局房间码。");
-          r = await api(`/api/games/${code}/join`, { name, tokens: tokens.all() });
-        }
+        else r = await api(`/api/games/${encodeURIComponent(d.code)}/join`, { name, tokens: tokens.all() });
         if (r.pending) { waitForRejoin(r.code, r.pending); return; }
         if (r.rejoined) toast("欢迎回来。", "info");
         session.set({ code: r.code, token: r.token });
@@ -1369,10 +1423,7 @@ app.addEventListener("click", async ev => {
         await api(`/api/games/${d.code}/delete`, {}); toast("对局已删除。", "info"); loadGames(); return;
       }
       case "archive": openArchive(); return;
-      case "arcade": Arcade.open(); return;
-      // 结算屏上的「回到首页」：和 archive/arcade 的返回是同一条路，另外要把刚打完的
-      // 那一局从屏幕上摘掉，不然 render() 还会去画 resultView()。
-      case "home": Arcade.stop(); ui.view = null; ui.result = false; S = null; render(); return;
+      case "home": ui.view = null; ui.result = false; S = null; render(); return;
       // 房主在结算屏上直接开下一局：新房间码，别人在首页的列表里点进来。
       case "again": {
         const name = S.me.name, edition = S.game.edition.id;
@@ -1420,10 +1471,17 @@ app.addEventListener("click", async ev => {
         const el = document.getElementById("narrator-q");
         const text = (el?.value || "").trim();
         if (!text) return;
-        ui.narratorBusy = true; render();
+        ui.narratorBusy = true; ui.form["narrator-q"] = ""; render();
         send({ type: "narrator", text });
         return;
       }
+      case "narrator-earlier": await loadNarratorEarlier(); return;
+      case "settings":
+        ui.modal = null; ui.settingsOpen = !ui.settingsOpen; render();
+        if (ui.settingsOpen) requestAnimationFrame(() => document.querySelector(".fan-item")?.focus());
+        return;
+      case "feature": if (settingsItems().some(([k]) => k === d.v)) openFeature(d.v); return;
+      case "closefeature": closeFeature(); return;
       case "feel": feel.set(d.k, d.v === "1"); if (d.v === "1" && d.k === "sound") { unlockAudio(); setTimeout(() => cue("day"), 50); } render(); return;
       case "rate": feel.set("rate", d.v); render(); return;
       case "voiceread": speech.read(voiceLines(d.what)); return;
@@ -1483,10 +1541,6 @@ app.addEventListener("click", async ev => {
       case "gclear": ui.grid.cells = []; render(); return;
       case "gapply": ui.shapeDraft = null; send({ type: "room", shape: "grid", rows: ui.grid.rows, cols: ui.grid.cols, cells: ui.grid.cells }); return;
       case "start": if (confirm("现在就开局？之后就没人能加入了。")) send({ type: "start" }); return;
-      case "tab":
-        ui.tab = d.v;
-        if (d.v === "me") { ui.logBadge = false; ui.lastLog = S.me.log.length; }
-        render(); window.scrollTo(0, 0); return;
       case "player": {
         const pid = d.pid; if (!pid) return;
         // 提名是一个个问过去的：只有被问到的人（S.day.asking）能点地图选人。
@@ -1552,6 +1606,7 @@ app.addEventListener("click", async ev => {
 app.addEventListener("input", ev => {
   if (ev.target.id === "name") ui.name = ev.target.value;
   if (ev.target.id === "chat-text") ui.form["chat-text"] = ev.target.value;
+  if (ev.target.id === "narrator-q") ui.form["narrator-q"] = ev.target.value;
   if (ev.target.id === "chat-anon") ui.anon = ev.target.checked;
 });
 app.addEventListener("change", async ev => {
@@ -1587,7 +1642,8 @@ app.addEventListener("change", async ev => {
   if (d.pending) send({ type: "edit_pending", player: d.pending, index: +d.index, lines: el.value.split("\n") });
 });
 app.addEventListener("keydown", ev => {
-  if (ev.key === "Enter" && ev.target.id === "code") document.querySelector('[data-act="joincode"]')?.click();
+  if (ev.key === "Escape" && ui.modal) { ev.preventDefault(); closeFeature(); }
+  else if (ev.key === "Escape" && ui.settingsOpen) { ev.preventDefault(); ui.settingsOpen = false; render(); document.getElementById("settings-button")?.focus(); }
   if (ev.key === "Enter" && ev.target.id === "chat-text") { ev.preventDefault(); document.querySelector('[data-act="sendchat"]')?.click(); }
   if (ev.key === "Enter" && ev.target.id === "narrator-q") { ev.preventDefault(); document.querySelector('[data-act="narrator"]')?.click(); }
 });

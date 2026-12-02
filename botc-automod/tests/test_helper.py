@@ -223,6 +223,7 @@ def test_the_conversation_is_kept_per_player(talkative):
     assert len(g.narrator_log(ps[1].id)) == 2
     assert g.narrator_log(ps[2].id) == []
     assert g.view_for(ps[2].id)["me"]["narrator"]["log"] == []
+    assert g.view_for(ps[2].id)["me"]["narrator"]["has_more"] is False
     assert g.view_for(ps[1].id)["me"]["narrator"]["log"]
 
 
@@ -236,14 +237,26 @@ def test_the_conversation_is_forgotten_when_the_game_ends(talkative):
     assert not g.view_for(me.id)["me"]["narrator"]["on"]
 
 
-def test_only_a_few_turns_are_kept(talkative):
-    g, ps, _ = talkative()
+def test_history_is_complete_while_model_context_is_bounded(talkative):
+    """说书人历史完整持久化，但每次只把最近有限消息送给模型。"""
+    g, ps, model = talkative()
     me = ps[1]
-    for i in range(helper.CHAT_KEEP_TURNS):          # 按消息计，包含提问与回答
+    for i in range(helper.CHAT_CONTEXT_MESSAGES):
         asyncio.run(server.narrator_chat(FakeWS(), g, me, f"问题{i}"))
     log = g.narrator_log(me.id)
-    assert len(log) == helper.CHAT_KEEP_TURNS
-    assert log[0]["content"] == f"问题{helper.CHAT_KEEP_TURNS // 2}"   # 最旧的已丢弃
+    assert len(log) == helper.CHAT_CONTEXT_MESSAGES * 2
+    assert log[0]["content"] == "问题0"
+    assert len(model.calls[-1]["history"]) == helper.CHAT_CONTEXT_MESSAGES
+    assert model.calls[-1]["history"][0]["content"] == \
+        f"问题{helper.CHAT_CONTEXT_MESSAGES // 2 - 1}"
+
+    view = g.view_for(me.id)["me"]["narrator"]
+    assert view["total"] == len(log)
+    assert view["log"] == log[-helper.CHAT_CONTEXT_MESSAGES:]
+    assert view["has_more"] is True
+    first_page = g.narrator_page(me.id, 0, helper.CHAT_CONTEXT_MESSAGES)
+    assert first_page["log"] == log[:helper.CHAT_CONTEXT_MESSAGES]
+    assert first_page["total"] == len(log) and first_page["has_more"] is False
 
 
 def test_small_talk_is_rate_limited(talkative, monkeypatch):

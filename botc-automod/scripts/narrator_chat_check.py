@@ -1,8 +1,10 @@
 """Small talk with the narrator is unlimited, remembered, and never the daily tip.
 
-Checks the split end to end in a browser: the daily tip button stays available after
-several exchanges, a follow-up question is understood (so the history really reaches
-the model), and the conversation survives a reload because it lives on the server.
+Checks the split end to end in a browser: there is no daily tip button, several
+exchanges still work, a follow-up question is understood (so the history really
+reaches the model), and the conversation survives a reload because it lives on
+the server. The paginated narrator API must report the complete history without
+truncation when the requested page is large enough.
 
 One human plus six agents, so the night passes on its own.
 
@@ -13,6 +15,8 @@ import asyncio
 import sys
 
 from playwright.async_api import async_playwright
+
+from e2e_helpers import open_feature
 
 OUT = sys.argv[1]
 BASE = sys.argv[2] if len(sys.argv) > 2 else "http://127.0.0.1:8000"
@@ -95,12 +99,12 @@ async def main():
             if await me.locator('[data-act="narrationdone"]').count():
                 await me.click('[data-act="narrationdone"]')
                 break
-            if await me.locator('[data-act="tab"][data-v="me"]').count():
+            if await me.locator("#settings-button").count():
                 break
             await me.wait_for_timeout(1500)
 
-        await me.wait_for_selector('[data-act="tab"][data-v="me"]', timeout=30000)
-        await me.click('[data-act="tab"][data-v="me"]')
+        await me.wait_for_selector("#settings-button", timeout=30000)
+        await open_feature(me, "me")
         await me.wait_for_selector("#narrator-q", timeout=15000)
 
         bad = []
@@ -128,8 +132,8 @@ async def main():
             print(f"  问：{q}\n  答：{said}\n")
             if not said:
                 bad.append(f"「{q}」没有得到回答")
-            if not await me.locator('[data-act="tip"]:not([disabled])').count():
-                bad.append(f"问了 {i + 1} 句闲聊之后，每天一次的提示按钮不可用了")
+            if await me.locator('[data-act="tip"]').count():
+                bad.append("说书人聊天卡里仍残留每天一次的提示按钮")
 
         # 第三句是追问，答上来了才说明历史真的传给了模型
         last = (await me.inner_text("#narrator-log .msg:last-child")).strip()
@@ -138,11 +142,36 @@ async def main():
         await me.screenshot(path=f"{OUT}/narrator_chat.png", full_page=True)
 
         await me.reload()                                     # 对话存在服务端，刷新不丢
-        await me.wait_for_selector('[data-act="tab"][data-v="me"]', timeout=20000)
-        await me.click('[data-act="tab"][data-v="me"]')
+        await me.wait_for_selector("#settings-button", timeout=20000)
+        await open_feature(me, "me")
         await me.wait_for_selector("#narrator-log", timeout=15000)
         if await me.locator("#narrator-log .msg").count() != len(QUESTIONS) * 2:
             bad.append("刷新之后对话不见了")
+
+        # 一页足够装下本次对话时，API 与本地缓存都必须保留完整历史。
+        session = await me.evaluate("session.get()")
+        response = await me.request.get(
+            f"{BASE}/api/games/{session['code']}/narrator",
+            params={"token": session["token"], "offset": 0, "limit": 100})
+        if response.status != 200:
+            bad.append(f"说书人历史接口返回 {response.status}")
+        else:
+            history = await response.json()
+            for field in ("log", "total", "offset", "limit", "has_more"):
+                if field not in history:
+                    bad.append(f"说书人历史接口缺少 {field} 字段")
+            if history.get("total") != len(QUESTIONS) * 2 or len(history.get("log", [])) != len(QUESTIONS) * 2:
+                bad.append("说书人历史接口截断了完整对话")
+            if history.get("has_more") is not False:
+                bad.append("一页足够时 has_more 仍为真")
+            state = await me.evaluate("({history: ui.narratorHistory, total: ui.narratorTotal, "
+                                      "server: S.me.narrator})")
+            if state["total"] != len(QUESTIONS) * 2 or len(state["history"]) != len(QUESTIONS) * 2:
+                bad.append("前端没有缓存完整对话")
+            if state["server"].get("total") != len(QUESTIONS) * 2 or not state["server"].get("on"):
+                bad.append("S.me.narrator 未报告完整历史或未启用")
+            if await me.locator('[data-act="narrator-earlier"]').count():
+                bad.append("没有更早历史时仍显示加载按钮")
 
         for e in errors:
             bad.append(f"page error: {e}")
@@ -152,7 +181,7 @@ async def main():
             for x in bad:
                 print("  -", x)
             sys.exit(1)
-        print(f"OK  闲聊不限次数、记得前文、刷新还在，每天一次的提示没被花掉。截图在 {OUT}")
+        print(f"OK  闲聊不限次数、记得前文、刷新还在，没有每日提示按钮，历史接口完整。截图在 {OUT}")
 
 
 asyncio.run(main())

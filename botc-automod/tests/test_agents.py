@@ -33,6 +33,42 @@ def test_fill_and_flag():
     assert g.add_agent().seat == ags[0].seat
 
 
+def test_agent_only_gets_slayer_action_from_real_working_slayer(monkeypatch):
+    """Agent 的射击动作来自服务端过滤后的 day_actions，不靠自称猎手。"""
+    g, host = table()
+    g.phase, g.day = "day", 2
+    g.estate.update({"status": [], "used": {}, "abnormal": [], "claimed": {}})
+    host.role = host.shown = "chef"
+    host.alignment = g.edition.roles["chef"].team
+    bots = agents.agents(g)
+    for i, p in enumerate(bots):
+        role = "slayer" if i == 0 else "chef"
+        p.role = p.shown = role
+        p.alignment = g.edition.roles[role].team
+    slayer = bots[0]
+    calls = []
+    original = g.day_action
+
+    def record(pid, key, payload):
+        calls.append((pid, key))
+        return original(pid, key, payload)
+
+    class ZeroRandom:
+        @staticmethod
+        def random():
+            return 0.0
+
+        @staticmethod
+        def choice(values):
+            return values[0]
+
+    monkeypatch.setattr(agents, "ACT_CHANCE", 1)
+    monkeypatch.setattr(agents, "_talk", lambda *args, **kwargs: False)
+    monkeypatch.setattr(g, "day_action", record)
+    agents._day(g, 1, ZeroRandom(), lambda *args, **kwargs: None)
+    assert calls == [(slayer.id, "slayer")]
+
+
 def test_evil_agent_never_targets_its_team():
     g, host = table()
     g.start()

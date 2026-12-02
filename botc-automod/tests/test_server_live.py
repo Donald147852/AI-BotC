@@ -5,6 +5,7 @@
 模型挂死、非预期异常、越权、断线重连、人类说书人判夜果。
 """
 import asyncio
+import hashlib
 import json
 import threading
 import time
@@ -36,6 +37,57 @@ def new_room(client, edition="snv", name="Host"):
     r = client.post("/api/games", json={"name": name, "edition": edition})
     assert r.status_code == 200, r.text
     return r.json()
+
+
+def test_index_and_static_cache_headers_use_content_hashes(client):
+    """首页不缓存，静态资源回源校验，且 URL 哈希对应当前文件内容。"""
+    page = client.get("/")
+    assert page.status_code == 200
+    assert page.headers["cache-control"] == "no-store"
+    for name in ("app.js", "style.css"):
+        digest = hashlib.sha256((server.STATIC / name).read_bytes()).hexdigest()[:12]
+        assert f"/static/{name}?v={digest}" in page.text
+    asset = client.get("/static/style.css")
+    assert asset.status_code == 200
+    assert asset.headers["cache-control"] == "no-cache"
+
+
+def test_narrator_history_endpoint_is_authenticated_and_paginated(client):
+    room = new_room(client)
+    g = server.games[room["code"]]
+    pid = room["player"]
+    for i in range(20):
+        g.narrator_turn(pid, f"问题{i}", f"回答{i}")
+    with client.websocket_connect(f"/ws/{room['code']}?token={room['token']}") as ws:
+        narrator = ws.receive_json()["state"]["me"]["narrator"]
+    assert narrator["total"] == 40
+    assert len(narrator["log"]) == 24 and narrator["has_more"] is True
+
+    url = f"/api/games/{room['code']}/narrator"
+    earlier = client.get(url, params={"token": room["token"], "offset": 0, "limit": 24})
+    assert earlier.status_code == 200
+    data = earlier.json()
+    assert data["total"] == 40 and data["offset"] == 0 and data["has_more"] is False
+    assert [m["content"] for m in data["log"][:2]] == ["问题0", "回答0"]
+    assert client.get(url, params={"token": "wrong"}).status_code == 403
+    assert client.get(url, params={"token": room["token"], "offset": -1}).status_code == 400
+
+
+def test_non_slayer_direct_websocket_action_is_rejected(client):
+    room = new_room(client, edition="tb")
+    g = server.games[room["code"]]
+    host = g.host
+    g.set_room("circle", seats=5)
+    g.claim_seat(host.id, 0)
+    g.fill_with_agents()
+    g.phase, g.day = "day", 1
+    host.role = host.shown = "chef"
+    target = next(p for p in g.seated() if p.id != host.id)
+    with client.websocket_connect(f"/ws/{g.code}?token={host.token}") as ws:
+        ws.receive_json()
+        ws.send_json({"type": "day_action", "key": "slayer", "payload": {"target": target.id}})
+        msg = ws.receive_json()
+        assert msg["type"] == "error" and "现在不能这么做" in msg["message"]
 
 
 def test_unknown_room_code_is_a_clean_error_not_a_crash(client):

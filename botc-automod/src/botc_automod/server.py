@@ -9,6 +9,7 @@ when the server restarts.
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import secrets
 import time
 import io
@@ -380,8 +381,20 @@ def _game(code: str) -> Game:
     return g
 
 
-async def index(request: Request) -> FileResponse:
-    return FileResponse(STATIC / "index.html")
+async def index(request: Request) -> Response:
+    """首页不回缓存；静态资源 URL 在响应时按文件内容生成哈希。"""
+    text = (STATIC / "index.html").read_text(encoding="utf-8")
+
+    def versioned(match: re.Match) -> str:
+        path = match.group(1)
+        try:
+            digest = hashlib.sha256((STATIC / path.removeprefix("/static/")).read_bytes()).hexdigest()[:12]
+        except OSError:
+            digest = "0" * 12
+        return f"{path}?v={digest}"
+
+    text = re.sub(r"""(/static/[^"'?\s]+)\?v=[^"'\s]+""", versioned, text)
+    return Response(text, media_type="text/html", headers={"Cache-Control": "no-store"})
 
 
 async def info(request: Request) -> JSONResponse:
@@ -599,6 +612,23 @@ async def join_game(request: Request) -> JSONResponse:
     p.karma = karma.get(p.name.lower(), 0)
     await broadcast(g)
     return JSONResponse({"code": g.code, "token": p.token, "player": p.id})
+
+
+async def narrator_history(request: Request) -> JSONResponse:
+    """按玩家鉴权加载更早的说书人对话；offset 是消息索引，不是页号。"""
+    g = _game(request.path_params["code"])
+    token = request.query_params.get("token", "")
+    p = next((p for p in g.players.values() if p.token == token), None)
+    if p is None:
+        raise HTTPException(403, "登录已失效，请重新加入对局。")
+    try:
+        offset = int(request.query_params.get("offset", "0"))
+        limit = int(request.query_params.get("limit", str(helper.CHAT_CONTEXT_MESSAGES)))
+    except ValueError:
+        raise HTTPException(400, "历史记录参数格式有误。") from None
+    if offset < 0 or not 1 <= limit <= 100:
+        raise HTTPException(400, "历史记录参数超出范围。")
+    return JSONResponse(g.narrator_page(p.id, offset, limit))
 
 
 async def rejoin_status(request: Request) -> JSONResponse:
@@ -932,7 +962,7 @@ async def narrator_chat(ws: WebSocket, g: Game, p: Player, text: str) -> None:
         return
     _narrator_last[key] = time.time()
     turns = [{"role": t["role"], "content": helper.hide_names(g, p, t["content"])}
-             for t in g.narrator_log(p.id)]
+             for t in g.narrator_log(p.id)[-helper.CHAT_CONTEXT_MESSAGES:]]
     try:
         raw = await asyncio.wait_for(
             asyncio.to_thread(CHAT.chat, helper.chat_system(g, p, g.believed_team(p.id)),
@@ -1027,12 +1057,22 @@ async def ws_endpoint(ws: WebSocket) -> None:
             await broadcast(g)
 
 
+class NoCacheStaticFiles(StaticFiles):
+    """静态文件每次回源校验，配合 index.html 的内容哈希安全更新。"""
+
+    async def get_response(self, path: str, scope):
+        response = await super().get_response(path, scope)
+        response.headers["Cache-Control"] = "no-cache"
+        return response
+
+
 routes = [
     Route("/", index),
     Route("/api/info", info),
     Route("/api/games", list_games, methods=["GET"]),
     Route("/api/games", create_game, methods=["POST"]),
     Route("/api/games/{code}/join", join_game, methods=["POST"]),
+    Route("/api/games/{code}/narrator", narrator_history, methods=["GET"]),
     Route("/api/games/{code}/rejoin/{rid}", rejoin_status),
     Route("/api/games/{code}/delete", delete_game, methods=["POST"]),
     Route("/api/games/{code}/export", export_game, methods=["POST"]),
@@ -1048,7 +1088,7 @@ routes = [
     Route("/api/editions/{eid}", almanac),
     Route("/api/qr", qr),
     WebSocketRoute("/ws/{code}", ws_endpoint),
-    Mount("/static", StaticFiles(directory=STATIC), name="static"),
+    Mount("/static", NoCacheStaticFiles(directory=STATIC), name="static"),
 ]
 if DEBUG:
     routes[:0] = [Route("/api/debug/{code}/role", debug_role, methods=["POST"]), Route("/api/debug/{code}", debug)]

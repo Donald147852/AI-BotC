@@ -13,6 +13,8 @@ import sys
 
 from playwright.async_api import async_playwright
 
+from e2e_helpers import join_from_list
+
 OUT = sys.argv[1]
 BASE = sys.argv[2] if len(sys.argv) > 2 else "http://127.0.0.1:8777"
 NAMES = ["Hana", "Ivo", "Jess", "Kofi", "Lena"]
@@ -39,10 +41,7 @@ async def main():
         await host.wait_for_selector(".top .code")
         code = (await host.inner_text(".top .code")).strip()
         for pg, n in zip(pages[1:], NAMES[1:]):
-            await pg.fill("#name", n)
-            await pg.fill("#code", code)
-            await pg.click('[data-act="joincode"]')
-            await pg.wait_for_selector(".map")
+            await join_from_list(pg, code, name=n)
         for _ in range(3):
             await host.click('[data-act="seats"][data-d="-1"]')
             await host.wait_for_timeout(250)
@@ -62,10 +61,7 @@ async def main():
         # 2. Lost storage: join again with the same name, get the same seat back.
         await jess.evaluate("localStorage.clear()")
         await jess.reload()
-        await jess.fill("#name", "jess")
-        await jess.fill("#code", code)
-        await jess.click('[data-act="joincode"]')
-        await jess.wait_for_selector(".map")
+        await join_from_list(jess, code, name="jess")
         await jess.wait_for_timeout(300)
         ok = SEATED in await jess.inner_text("#app")
         print("lobby rejoin keeps seat:", ok)
@@ -78,9 +74,7 @@ async def main():
         await jess.evaluate("localStorage.clear()")
         await jess.reload()
         await jess.fill("#name", "Jess")
-        await jess.fill("#code", code)
-        await jess.click('[data-act="joincode"]')
-        await jess.wait_for_timeout(1500)
+        await join_from_list(jess, code, name="Jess", ready="text=正在申请重新加入")
         ok = ASKING in await jess.inner_text("#app")
         print("waiting screen:", ok)
         if not ok:

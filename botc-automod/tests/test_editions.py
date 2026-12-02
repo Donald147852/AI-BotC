@@ -242,6 +242,22 @@ def test_views_hide_roles():
         assert all(q.role not in text for q in g.seated())
 
 
+@pytest.mark.parametrize("edition", ["tb", "bmr", "snv"])
+def test_view_exposes_character_priority_without_secret_actors(edition):
+    """优先级页直接复用剧本顺序，只公开角色 id/name。"""
+    g = lobby(5, edition, 3)
+    g.start()
+    view = g.view_for(g.seated()[0].id)
+    expected = {
+        "edition": edition,
+        "first": [{"id": cid, "name": g.edition.roles[cid].name} for cid in g.edition.first_order],
+        "other": [{"id": cid, "name": g.edition.roles[cid].name} for cid in g.edition.other_order],
+    }
+    assert view["priority"] == expected
+    assert view["capabilities"] == {"night_chat": True, "priority": True}
+    assert all(set(row) == {"id", "name"} for row in view["priority"]["first"] + view["priority"]["other"])
+
+
 # Bad Moon Rising rules ---------------------------------------------------------------------------
 
 BMR7 = ["pukka", "godfather", "chambermaid", "gambler", "innkeeper", "tealady", "fool"]
@@ -882,6 +898,28 @@ def test_virgin_loses_ability_even_when_nominator_survives():
     g.nominate(emp.id, virgin.id)        # 能力已用掉：再来一次不该处决提名者
     assert emp.alive, "贞洁者能力已用掉，镇民提名她不该被立即处决"
     assert g.estate["virgin_used"].count(virgin.id) == 1
+
+
+def test_slayer_action_requires_the_real_working_role():
+    """非猎手、伪装猎手和能力失效的猎手都不能获得或直接使用射击动作。"""
+    R = EDITIONS["tb"]
+    g = rigged(["imp", "poisoner", "chef", "empath", "washerwoman", "slayer", "soldier"], "tb")
+    night(g)
+    slayer, impostor = by(g, "slayer"), by(g, "chef")
+    target = by(g, "soldier")
+    action = next(a for a in R.day_actions(g, slayer) if a["key"] == "slayer")
+    assert action["label"] == "猎手开枪"
+    assert "任何人" not in action["help"] and "声称" not in action["label"]
+
+    impostor.shown = "slayer"
+    assert all(a["key"] != "slayer" for a in R.day_actions(g, impostor))
+    with pytest.raises(GameError, match="现在不能这么做"):
+        g.day_action(impostor.id, "slayer", {"target": target.id})
+
+    R.add_status(g, slayer.id, "poisoned", "测试", "never")
+    assert all(a["key"] != "slayer" for a in R.day_actions(g, slayer))
+    with pytest.raises(GameError, match="现在不能这么做"):
+        g.day_action(slayer.id, "slayer", {"target": target.id})
 
 
 def test_slayer_spends_the_ability_on_a_miss():

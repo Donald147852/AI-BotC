@@ -14,6 +14,8 @@ import sys
 
 from playwright.async_api import async_playwright
 
+from e2e_helpers import open_feature
+
 OUT = sys.argv[1]
 BASE = sys.argv[2] if len(sys.argv) > 2 else "http://127.0.0.1:8000"
 
@@ -91,7 +93,7 @@ async def do_night(pg, rounds: int = 400) -> bool:
         if await pg.locator(".night.dawn").count():
             return True
         if not await pg.locator(".night").count():
-            if saw_night and await pg.locator('[data-act="tab"]').count():
+            if saw_night and await pg.locator("#settings-button").count():
                 return True                                     # 真的过了夜，现在在白天
             missing += 1
             if not saw_night and missing > 30:
@@ -149,10 +151,10 @@ async def new_game(pg, name: str) -> None:
 
 
 async def host_script(pg) -> list:
-    await pg.click('[data-act="tab"][data-v="host"]')
-    await pg.wait_for_selector(".card.read .script li")
+    await open_feature(pg, "host")
+    await pg.wait_for_selector(".feature-modal .card.read .script li")
     return await pg.evaluate(
-        "() => [...document.querySelectorAll('.card.read .script li')].map(li => {"
+        "() => [...document.querySelectorAll('.feature-modal .card.read .script li')].map(li => {"
         "  const c = li.cloneNode(true);"
         "  c.querySelectorAll('.lbl, .say').forEach(x => x.remove());"
         "  return { n: li.dataset.voice, text: c.textContent.trim() }; })")
@@ -237,7 +239,7 @@ async def main():
         await me.locator(".night.dawn .lines.story p .say").first.click()
         await me.wait_for_function("window.__spoken.length >= 1", timeout=10000)
         await me.click('[data-act="narrationdone"]')
-        await me.wait_for_selector('[data-act="tab"]', timeout=30000)
+        await me.wait_for_selector("#settings-button", timeout=30000)
         await me.wait_for_timeout(900)
         if await me.locator(".speaking").count():
             bad.append("播报结束进了白天，朗读没有停")
@@ -300,43 +302,43 @@ async def main():
                        " | ".join(x["text"][:16] for x in extra))
 
         # 语速设置要真的传下去
-        await me.click('[data-act="tab"][data-v="me"]')
+        await open_feature(me, "settings")
         await me.wait_for_selector('[data-act="rate"]')
         await me.click('[data-act="rate"][data-v="slow"]')
         await me.evaluate("window.__spoken = []")
-        await me.click('[data-act="tab"][data-v="host"]')
+        await host_script(me)
         await me.locator(".card.read .script li .say").first.click()
         await me.wait_for_function("window.__spoken.length >= 1", timeout=10000)
         said = await spoken(me)
         if said and abs(said[0]["rate"] - 0.85) > 1e-6:
             bad.append(f"选了「慢」，念的时候 rate={said[0]['rate']}")
 
-        # 配音关掉：按钮要消失，不能留一个点了没反应的。开关在「我」页的本机设置里。
+        # 配音关掉：按钮要消失，不能留一个点了没反应的。开关在「本机设置」弹窗里。
         await me.screenshot(path=f"{OUT}/voice_host.png", full_page=True)
-        await me.click('[data-act="tab"][data-v="me"]')
+        await open_feature(me, "settings")
         await me.click('[data-act="feel"][data-k="voice"][data-v="0"]')
-        await me.click('[data-act="tab"][data-v="host"]')
+        await host_script(me)
         await me.wait_for_function("!document.querySelector('.card.read .script li .say')", timeout=10000)
         if await me.locator('[data-act="voiceread"]').count():
             bad.append("配音关掉之后「朗读全部」还在")
         await me.screenshot(path=f"{OUT}/voice_off.png", full_page=True)
         # 再打开，按钮要回来
-        await me.click('[data-act="tab"][data-v="me"]')
+        await open_feature(me, "settings")
         await me.click('[data-act="feel"][data-k="voice"][data-v="1"]')
-        await me.click('[data-act="tab"][data-v="host"]')
+        await host_script(me)
         await me.wait_for_selector(".card.read .script li .say", timeout=10000)
 
         # ---------- 没有语音的浏览器 ----------
         # 刷新时挂上第二个 init script：这个页面本来有语音，然后失去它。
         await me.add_init_script(NO_SPEECH)
         await me.reload()
-        await me.wait_for_selector('[data-act="tab"]', timeout=20000)
+        await me.wait_for_selector("#settings-button", timeout=20000)
         await host_script(me)
         if await me.locator(".card.read .script li .say").count():
             bad.append("没有语音的浏览器里还是画出了行内 🔊")
         if await me.locator('[data-act="voiceread"]').count():
             bad.append("没有语音的浏览器里还是画出了「朗读全部」")
-        await me.click('[data-act="tab"][data-v="me"]')
+        await open_feature(me, "settings")
         if await me.locator('[data-act="rate"]').count():
             bad.append("没有语音的浏览器里还是画出了语速设置")
         if await me.locator('[data-act="feel"][data-k="voice"]').count():

@@ -299,7 +299,8 @@ def test_virgin_ignores_outsider_and_is_used_up():
 def test_slayer_kills_demon_only_for_real_slayer():
     g = rigged(["imp", "poisoner", "slayer", "empath", "chef", "monk"])
     finish_night(g, {"poisoner": [by(g, "chef").id]})
-    g.slayer_claim(by(g, "empath").id, by(g, "imp").id)   # a bluff: nothing
+    with pytest.raises(GameError, match="现在不能这么做"):
+        g.slayer_claim(by(g, "empath").id, by(g, "imp").id)   # 非猎手不能直接射击
     assert by(g, "imp").alive
     g.slayer_claim(by(g, "slayer").id, by(g, "imp").id)
     assert g.winner == "good"
