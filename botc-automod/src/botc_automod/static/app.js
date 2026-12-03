@@ -869,8 +869,8 @@ function syncNarratorHistory() {
   const n = S?.me?.narrator;
   if (!n) { ui.narratorHistory = []; ui.narratorTotal = 0; ui.narratorGame = null; return; }
   const log = n.log || [], total = n.total ?? log.length;
-  if (ui.narratorGame !== S.game.code || ui.narratorTotal == null || total < ui.narratorTotal || !ui.narratorHistory.length) {
-    ui.narratorHistory = [...log]; ui.narratorGame = S.game.code;
+  if (ui.narratorGame !== `${S.game.code}:${S.me.id}` || ui.narratorTotal == null || total < ui.narratorTotal || !ui.narratorHistory.length) {
+    ui.narratorHistory = [...log]; ui.narratorGame = `${S.game.code}:${S.me.id}`;
   } else {
     const added = total - ui.narratorTotal;
     if (added > 0) ui.narratorHistory = [...ui.narratorHistory, ...log.slice(-added)].slice(-total);
@@ -1685,7 +1685,7 @@ app.addEventListener("change", async ev => {
   }
   if (d.pending) send({ type: "edit_pending", player: d.pending, index: +d.index, lines: el.value.split("\n") });
 });
-app.addEventListener("keydown", ev => {
+document.addEventListener("keydown", ev => {
   if (ev.key === "Escape" && ui.modal) { ev.preventDefault(); closeFeature(); }
   else if (ev.key === "Escape" && ui.settingsOpen) { ev.preventDefault(); ui.settingsOpen = false; render(); document.getElementById("settings-button")?.focus(); }
   if (ev.key === "Enter" && ev.target.id === "chat-text") { ev.preventDefault(); document.querySelector('[data-act="sendchat"]')?.click(); }

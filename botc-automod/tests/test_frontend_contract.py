@@ -200,3 +200,17 @@ def test_night_chat_and_priority_are_reachable():
     assert "function scrollChatToBottom()" in src
     assert "scrollChatToBottom();" in src
     assert 'set("night_min"' not in src and 'set("night_max"' not in src
+
+
+def test_escape_key_handler_is_global():
+    """焦点回到 body 时事件也要能到；只挂在 #app 会漏掉 Escape。"""
+    src = APP.read_text(encoding="utf-8")
+    assert 'document.addEventListener("keydown"' in src
+    assert 'app.addEventListener("keydown"' not in src
+
+
+def test_narrator_history_cache_is_scoped_to_the_current_player():
+    """同一房间换玩家后，不能沿用上一名玩家的说书人聊天缓存。"""
+    src = APP.read_text(encoding="utf-8")
+    assert "S.me.id" in src
+    assert "ui.narratorGame = `${S.game.code}:${S.me.id}`" in src
