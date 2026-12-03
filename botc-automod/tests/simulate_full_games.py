@@ -49,7 +49,6 @@ class Result:
     claims: int = 0
     nominations: int = 0
     executions: int = 0
-    narrations: int = 0
     ended: bool = False
     stuck_at: str = ""
     why: str = ""
@@ -72,8 +71,6 @@ def run_one(edition: str, seats: int, seed: int) -> Result:
     g.set_room("circle", seats=seats)
     h = g.join("Hana", is_host=True)
     g.claim_seat(h.id, 0)
-    g.settings["narrator"] = 1        # 开旁白：AI 说书人的讲故事功能
-    g.settings["helper"] = 0
     g.fill_with_agents()
 
     # 时钟：游戏内部用 time.time() 设 deadline，必须换成可控时钟，
@@ -112,11 +109,6 @@ def run_one(edition: str, seats: int, seed: int) -> Result:
                 g.begin_game()
             elif g.phase == "night" and g.stage in ("review", "review_b"):
                 g.send_pending()                   # 人类说书人只做确认
-            if g.stage == "narration":
-                n = g.estate.get("narration")
-                if n and not g.p(n["pid"]).agent:
-                    g.finish_narration(n["pid"])
-                    r.narrations += 1
             g.tick(now)
             agents.act(g, now, rng,
                        speak=lambda pid, reason, text, to=None: (
@@ -168,8 +160,6 @@ def check(r: Result) -> list[str]:
         bad.append(f"轮数过少（day {r.days}）{r.why}")
     if r.ended and r.chat == 0:
         bad.append("AI 全程零聊天")
-    if r.ended and r.narrations == 0 and r.days >= 2:
-        bad.append("第二天起没有旁白故事")
     return bad
 
 
@@ -192,7 +182,7 @@ def main():
                 note = probs[0] if probs else (f"当天终局（官方）：{r.why}" if short else "")
                 print(f"  {tag} {zh:6s} {seats:2d}人 seed{seed}  "
                       f"胜者={r.winner or '-':6s} 第{r.days}天 聊天{r.chat} "
-                      f"提名{r.nominations} 处决{r.executions} 旁白{r.narrations}"
+                      f"提名{r.nominations} 处决{r.executions}"
                       + (f"  {note}" if note else ""))
                 if _time.time() - t0 > 600:
                     print("\n超过 10 分钟，提前收尾。")
@@ -215,7 +205,6 @@ def report(rows: list[Result]) -> int:
         wins[r.winner] += 1
     days = sum(r.days for r in done)
     chat = sum(r.chat for r in done)
-    nar = sum(r.narrations for r in done)
 
     print("\n" + "=" * 64)
     print(f"总局数      : {len(rows)}")
@@ -235,7 +224,6 @@ def report(rows: list[Result]) -> int:
             print(f"    {r.edition} {r.seats}人 seed{r.seed}: {r.why}")
     print(f"平均天数    : {days/max(len(done),1):.1f}")
     print(f"聊天总数    : {chat}（场均 {chat/max(len(done),1):.0f} 条）")
-    print(f"旁白故事    : {nar}（场均 {nar/max(len(done),1):.1f} 次）")
     print(f"阵营胜率    : " + "  ".join(
         f"{k or '无人'} {v} ({100*v/max(len(done),1):.0f}%)" for k, v in sorted(wins.items())))
 

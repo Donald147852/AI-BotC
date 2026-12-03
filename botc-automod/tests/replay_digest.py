@@ -55,7 +55,7 @@ for edition in EDITIONS:
         mode = "human" if seed % 4 == 0 else "auto"
         g = lobby(n, edition, seed, mode)
         g.settings.update({"misregister": 0.5, "tinker_chance": 0.2, "pacifist_save": 0.5,
-                           "shabaloth_regurgitate": 0.5, "narrator": seed % 2})
+                           "shabaloth_regurgitate": 0.5})
         g.start()
         play(g, rng)
         print(f"{edition} seed={seed:3d} n={n:2d} {mode:5} -> {g.winner or '?':6} "

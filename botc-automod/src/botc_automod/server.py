@@ -47,12 +47,11 @@ karma: dict[str, int] = {}    # player name (lower case) -> karma, kept across g
 sockets: dict[str, dict[str, set[WebSocket]]] = {}   # code -> player id -> sockets
 completed: dict[str, Path] = {}   # code -> file in completed/, for games that ended while the server ran
 # 没人管的房间多久收掉。大厅里没有任何值得保留的状态，删掉只损失一个房间码；
-# 对局中掉线可能是进电梯、锁屏、换 Wi-Fi，所以给 30 分钟，而且只转暂停、不删——
-# 对局有状态，删了这局的记录就没了，房主随时能从「档案 · 已暂停」接着打。
-# 测试里用环境变量把这两个数字缩小，否则浏览器检查得真等 30 分钟。
+# 对局中掉线可能是进电梯、锁屏、换 Wi-Fi，所以给 30 分钟宽限；宽限后按用户要求
+# 直接删除，不再转暂停。测试里用环境变量把这两个数字缩小，否则浏览器检查得真等 30 分钟。
 IDLE_LOBBY = float(os.environ.get("BOTC_IDLE_LOBBY", 60))       # s，大厅/设置中：一个玩家都不在
 IDLE_PLAYING = float(os.environ.get("BOTC_IDLE_PLAYING", 1800))  # s，对局中：全员掉线
-_idle_since: dict[str, float] = {}   # 房间码 -> 从什么时候起一个人都不在
+_idle_since: dict[str, float] = {}   # 房间码 -> 从什么时候起一个人都不在；重启时从存档 mtime 恢复
 
 
 ARCADE: arcade.Arcade | None = None   # the karma arcade, set when the server starts
@@ -129,6 +128,7 @@ def load_all() -> None:
             log.warning("skipping %s: %s", f.name, e)
     for f in sorted(archive.folder(DATA, "running").glob("*.md")):
         try:
+            saved_at = f.stat().st_mtime
             g = archive.from_markdown(f.read_text(encoding="utf-8"))
         except (archive.ArchiveError, OSError, UnicodeDecodeError) as e:
             log.warning("skipping %s: %s", f.name, e)
@@ -138,6 +138,9 @@ def load_all() -> None:
             archive.move(DATA, f, dest, g)
             continue
         adopt(g, f)
+        # 重启不应该让旧房间重新获得完整的闲置宽限期。真人断线时 finally 会
+        # 广播并存档，所以文件 mtime 就是重启前最后一次有人活动的时间。
+        _idle_since[g.code] = saved_at
         if f != running_path(g.code):   # a file copied in under another name, or its code is in use
             archive.move(DATA, f, running_path(g.code), g)
         else:
@@ -219,12 +222,12 @@ async def release(game: Game) -> None:
 
 
 async def sweep_idle() -> None:
-    """收掉没人管的房间：空大厅删掉，全员掉线的对局转暂停。
+    """收掉没人管的房间：空大厅删掉，全员掉线的对局在宽限后删掉。
 
     不收的后果真人天天遇到：加入列表里堆着一排昨天建的大厅；还有一堆卡在清晨
-    「narration」阶段的对局——那个阶段 set_timer(None)，没有计时器，tick() 直接
-    return，永远等不到人。有机器人的对局更糟：agents.act 不看有没有真人连线，
-    会自己往下打，白烧模型调用，打出一局没人看的对局。
+    等真人操作的对局，没有计时器，tick() 直接 return，永远等不到人。有机器人的
+    对局更糟：agents.act 不看有没有真人连线，会自己往下打，白烧模型调用，打出一局
+    没人看的对局。
     """
     now = time.time()
     for g in list(games.values()):
@@ -238,11 +241,8 @@ async def sweep_idle() -> None:
                     log.info("大厅 %s 已经 %.0f 秒没有人，删掉它", g.code, idle)
                     await drop_game(g)
             elif g.phase != "ended" and idle >= IDLE_PLAYING:
-                log.info("对局 %s 已经 %.0f 秒全员掉线，转为暂停", g.code, idle)
-                # 在档案里留一句，房主回来后知道这局为什么进了「已暂停」。
-                g.announce(f"所有人都掉线超过 {IDLE_PLAYING / 60:.0f} 分钟，对局已自动暂停。"
-                           "房主可以从「档案 · 已暂停」继续。")
-                await pause_game(g)
+                log.info("对局 %s 已经 %.0f 秒没有人，删掉它", g.code, idle)
+                await drop_game(g)
         except Exception:
             log.exception("清理闲置房间 %s 失败", g.code)
     for code in [c for c in _idle_since if c not in games]:
@@ -450,7 +450,7 @@ async def close_game(code: str, msg: dict, ws_code: int) -> None:
 
 
 async def drop_game(g: Game) -> None:
-    """删掉一个还没开局的对局：从名单上摘掉、删掉 running/ 的文件、送还连着的人。
+    """删掉一个不再保留的对局：从名单上摘掉、删掉 running/ 的文件、送还连着的人。
 
     房主在首页上点的「删除」和闲置清理走的是同一条路——两处各写一遍，迟早有一处
     忘了清 `_idle_since`，于是同一个房间码会被认定「刚从闲置里出来」。
@@ -813,24 +813,12 @@ def handle(g: Game, pid: str, msg: dict) -> None:
         case "chat":
             to = msg.get("to")
             g.send_chat(pid, msg.get("text", ""), to if isinstance(to, str) else None, anon=bool(msg.get("anon")))
-        case "narration_done":
-            g.finish_narration(pid)
-        case "new_story":
-            g.new_story(pid)
         case "annoy":
             g.annoy(pid)
         case "pipe_target":
             if not me.is_host:
                 raise GameError("只有房主才能这么做。")
             scares.set_pipe_target(g, msg.get("player") or None)
-        case "learner":
-            if not me.is_host:
-                raise GameError("只有房主才能这么做。")
-            g.set_learner(msg["player"], bool(msg.get("on")))
-        case "theme":
-            if not me.is_host:
-                raise GameError("只有房主才能这么做。")
-            g.set_theme(msg["theme"])
         case "rejoin_answer":
             req = g.estate.get("rejoins", {}).get(msg["request"])
             if req is None:

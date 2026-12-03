@@ -11,9 +11,9 @@ import sys
 import time
 from pathlib import Path
 
-# The dawn story, the tips and the scares deliberately draw from an unseeded
+# The tips and the scares deliberately draw from an unseeded
 # SystemRandom so that cosmetic text can never perturb the game (see helper.py,
-# narrator.py). That is right for the game and wrong for a replay digest, so seed it
+# scares.py). That is right for the game and wrong for a replay digest, so seed it
 # before anything imports it - each module grabs its instance at import time.
 random.SystemRandom = lambda *a, **k: random.Random(20261127)
 
@@ -46,7 +46,6 @@ def run(edition: str, seed: int, mode: str):
     else:
         g.claim_seat(host.id, 0)
     g.fill_with_agents()
-    g.settings["narrator"] = 1
     g.start()
     rng = random.Random(seed)
     for _ in range(40_000):
@@ -58,9 +57,6 @@ def run(edition: str, seed: int, mode: str):
                 g.begin_game()
             elif g.phase == "night" and g.stage in ("review", "review_b"):
                 g.send_pending()
-        n = g.estate.get("narration")
-        if g.stage == "narration" and n and not g.p(n["pid"]).agent and clock.t % 10 == 0:
-            g.finish_narration(n["pid"])
         g.tick(clock.t)
         agents.act(g, clock.t, rng,
                    speak=lambda pid, reason, text, to=None: agents._post(g, pid, text, clock.t, to))

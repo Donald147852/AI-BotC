@@ -86,7 +86,7 @@ def submit(game: Game, pid: str, owner: str, word: str) -> str:
     from .game import GameError
 
     st = active(game)
-    if st is None or game.phase not in ("day", "nominations", "defense", "vote") or game.stage == "narration":
+    if st is None or game.phase not in ("day", "nominations", "defense", "vote"):
         raise GameError("现在没有关键词任务。")
     if pid not in st["words"]:
         raise GameError("你今天没有关键词任务。")

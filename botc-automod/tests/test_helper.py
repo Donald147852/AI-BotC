@@ -25,25 +25,26 @@ def day_game(roles=("washerwoman", "empath", "chef", "spy", "imp"), shown=None):
     return g, g.seated()
 
 
-def test_chat_is_off_by_default_and_follows_learner_setting():
+def test_chat_is_available_to_everyone_without_a_setting():
     g, ps = day_game()
-    assert not helper.can_chat(g, ps[0])
-    g.set_setting("helper", helper.LEARNERS)
-    assert not helper.can_chat(g, ps[0])
-    g.set_learner(ps[0].id, True)
+    assert "helper" not in g.settings
     g.helper_llm = True
-    assert helper.can_chat(g, ps[0]) and not helper.can_chat(g, ps[1])
-    assert g.view_for(ps[0].id)["me"]["narrator"]["on"]
-    assert not g.view_for(ps[1].id)["me"]["narrator"]["on"]
-    g.set_learner(ps[0].id, False)
-    assert not helper.can_chat(g, ps[0])
-    with pytest.raises(GameError):
-        g.set_setting("helper", 3)
+    assert all(helper.can_chat(g, p) for p in ps)
+    assert all(g.view_for(p.id)["me"]["narrator"]["on"] for p in ps)
+    with pytest.raises(GameError, match="未知设置"):
+        g.set_setting("helper", 0)
+
+
+def test_legacy_helper_setting_is_removed_on_migration():
+    g, ps = day_game()
+    g.settings["helper"] = 2
+    assert g.migrate_legacy_settings()
+    assert "helper" not in g.settings
+    assert all(helper.can_chat(g, p) for p in ps)
 
 
 def test_chat_is_unlimited_and_also_available_at_night():
     g = rigged(["washerwoman", "empath", "chef", "spy", "imp"], "tb")
-    g.set_setting("helper", helper.EVERYONE)
     me = g.seated()[1]
     assert g.phase == "night" and helper.can_chat(g, me)
     to_day(g)
@@ -80,6 +81,17 @@ def test_old_daily_tip_entry_points_are_gone():
     assert helper.chat_system
     assert helper.chat_message
     assert server.narrator_chat
+
+
+def test_host_chat_mode_controls_are_gone():
+    from pathlib import Path
+    app = (Path(__file__).resolve().parent.parent / "src/botc_automod/static/app.js").read_text(encoding="utf-8")
+    assert "function helperCard" not in app
+    assert 'data-act="helper"' not in app
+    assert 'data-act="learner"' not in app
+    assert "function narratorCard" in app
+    assert not hasattr(helper, "mode")
+    assert not hasattr(helper, "is_learner")
 
 
 def test_llm_prompt_hides_names_and_answers_are_checked():
@@ -143,7 +155,6 @@ def talkative(monkeypatch):
     """开启说书人闲聊，安装可检查调用的本地假模型并取消限速。"""
     def make(reply="多听多问，把信息对一比。"):
         g, ps = day_game()
-        g.set_setting("helper", helper.EVERYONE)
         g.helper_llm = True
         model = RecordingModel(reply)
         monkeypatch.setattr(server, "CHAT", model)
@@ -171,9 +182,9 @@ def test_narrator_chat_filters_the_model_answer(talkative, reply, shown):
         assert "Eve" not in said and "Demon" not in said
 
 
-def test_narrator_chat_rejects_disabled_chat_without_calling_the_model(talkative):
+def test_narrator_chat_rejects_missing_model_without_calling_it(talkative):
     g, ps, model = talkative()
-    g.set_setting("helper", helper.OFF)
+    g.helper_llm = False
     ws = FakeWS()
     asyncio.run(server.narrator_chat(ws, g, ps[1], "你好"))
     assert not model.calls

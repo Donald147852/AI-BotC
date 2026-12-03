@@ -64,12 +64,11 @@ def test_lobby_to_night_auto_mode():
     assert g.night == 1
 
 
-def test_night_to_day():
-    """开启 narration 后，dawn() 从 night 进入可观察的 day 阶段。"""
+def test_night_to_nominations():
+    """dawn() 现在直接从 night 进入逐人提名，不再经过清晨故事。"""
     g = rigged(["imp", "poisoner", "chef", "empath", "washerwoman", "monk", "soldier"], "tb")
-    g.settings["narrator"] = 1
     g.dawn()
-    assert g.phase == "day"
+    assert g.phase == "nominations" and g.stage == "ask"
     assert g.day == 1
 
 
@@ -202,14 +201,9 @@ def test_nominations_to_night():
 def test_advance_routes_correctly():
     """advance() 根据当前阶段路由到正确方法。"""
     g = rigged(["imp", "poisoner", "chef", "empath", "washerwoman", "monk", "soldier"], "tb")
-    g.settings["narrator"] = 1
-    # night → day（先停在 narration，才能观察到 day 阶段）
     while g.phase == "night":
         g.advance()
-    assert g.phase == "day"
-    # 结束 narration → nominations
-    g.advance()
-    assert g.phase == "nominations"
+    assert g.phase == "nominations" and g.stage == "ask"
 
 
 def test_nominate_checks_phase():

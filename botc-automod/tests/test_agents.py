@@ -20,6 +20,23 @@ def table(n_seats=8, edition="tb", mode="auto"):
     return g, host
 
 
+def test_agent_recovers_when_nomination_was_saved_before_its_memory_marker(monkeypatch):
+    """旧存档可能已记下提名、却还没写下 Agent 记忆；不能因此每 tick 重复提名。"""
+    g, _ = table()
+    g.start()
+    while g.phase != "nominations":
+        g.advance()
+    first = g.p(g.asked())
+    while not first.agent:
+        g.pass_nomination(first.id)
+        first = g.p(g.asked())
+    g.nominators_today.add(first.id)
+    monkeypatch.setattr(agents, "NOMINATE_CHANCE", 1)
+
+    assert agents._nominate(g, 1, random.Random(1), lambda *args: None)
+    assert g.asked() != first.id
+
+
 def test_fill_and_flag():
     g, host = table()
     ags = [p for p in g.players.values() if p.agent]
@@ -141,7 +158,6 @@ def test_one_human_and_agents_finish_a_game(monkeypatch, edition, seed, mode):
     clock = Clock(1_000_000.0)
     monkeypatch.setattr("time.time", clock)
     g, host = table(8, edition, mode)
-    g.settings["narrator"] = 1
     g.start()
     rng = random.Random(seed)
     said = []
@@ -154,9 +170,6 @@ def test_one_human_and_agents_finish_a_game(monkeypatch, edition, seed, mode):
                 g.begin_game()
             elif g.phase == "night" and g.stage in ("review", "review_b"):
                 g.send_pending()
-        n = g.estate.get("narration")
-        if g.stage == "narration" and n and not g.p(n["pid"]).agent and clock.t % 10 == 0:
-            g.finish_narration(n["pid"])         # the human narrator taps done
         answer_human_night(g, rng)
         g.tick(clock.t)
         agents.act(g, clock.t, rng, speak=lambda pid, reason, text, to=None: (said.append(text), agents._post(g, pid, text, clock.t, to)))
@@ -181,8 +194,6 @@ def test_teams_win_about_equally(monkeypatch):
             if g.phase == "ended":
                 break
             clock.t += 0.5
-            if g.stage == "narration":
-                g.finish_narration(g.estate["narration"]["pid"])
             answer_human_night(g, rng)
             g.tick(clock.t)
             agents.act(g, clock.t, rng)
@@ -195,7 +206,6 @@ def chat_day(monkeypatch):
     clock = Clock(1_000_000.0)
     monkeypatch.setattr("time.time", clock)
     g, host = table()
-    g.settings["narrator"] = 0
     g.start()
     rng = random.Random(3)
     # 新版天亮后可直接进入逐人提名，不能只等停留在 day 的瞬间。
@@ -298,7 +308,6 @@ def test_model_reply_to_a_private_message_stays_private(monkeypatch):
             return "No idea yet, honestly."
 
     g, host = table()
-    g.settings["narrator"] = 0
     g.start()
     while g.phase not in agents.DAY_PHASES:
         assert g.phase != "ended", "对局在到达白天前已经结束"
@@ -336,7 +345,6 @@ def test_model_talk_queue_puts_replies_first_and_skips_stale_talk(monkeypatch):
             return "Model words."
 
     g, host = table()
-    g.settings["narrator"] = 0
     g.start()
     while g.phase not in agents.DAY_PHASES:
         assert g.phase != "ended", "对局在到达白天前已经结束"

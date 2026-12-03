@@ -1,10 +1,10 @@
-"""The helpful narrator: small talk with a player who is learning.
+"""The helpful narrator: small talk with every player.
 
-The host turns it on for everyone or only for the players they mark as
-learning (setting "helper": 0 off, 1 learners, 2 everyone). There is one
-way to talk to the narrator and it is unlimited: a plain conversation,
-remembered per player. It knows no secret and never names anyone, so
-nothing here can hand a player information the town does not have.
+Everyone seated in a running game can talk to the narrator, without a host
+setting or learner list. There is one way to talk to the narrator and it is
+unlimited: a plain conversation, remembered per player. It knows no secret and
+never names anyone, so nothing here can hand a player information the town does
+not have.
 
 There used to be a second, once-a-day "tip" card next to the chat. It
 carried the same rules advice the chat already gives, plus a nudge
@@ -25,19 +25,10 @@ from .textkit import name_re
 if TYPE_CHECKING:
     from .game import Game, Player
 
-OFF, LEARNERS, EVERYONE = 0, 1, 2
 DAY_PHASES = ("day", "nominations", "defense", "vote")
 MAX_QUESTION = 200
 MAX_ANSWER = 500
 _rng = random.SystemRandom()   # never the game's rng: nothing here may change the game
-
-
-def mode(game: Game) -> int:
-    return int(game.settings.get("helper", OFF))
-
-
-def is_learner(game: Game, pid: str) -> bool:
-    return pid in game.estate.get("learners", [])
 
 
 def can_chat(game: Game, p: Player) -> bool:
@@ -46,9 +37,6 @@ def can_chat(game: Game, p: Player) -> bool:
     No phase restriction beyond "the game is running" - a conversation is
     as welcome at night as by day, unlike the old daily tip.
     """
-    m = mode(game)
-    if m == OFF or (m == LEARNERS and not is_learner(game, p.id)):
-        return False
     return (p.seat is not None and bool(p.shown) and p.shown in game.edition.roles
             and game.phase not in ("lobby", "setup", "ended"))
 

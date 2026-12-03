@@ -7,6 +7,7 @@
 import asyncio
 import hashlib
 import json
+import os
 import threading
 import time
 
@@ -721,42 +722,64 @@ def test_a_lobby_with_the_host_still_there_is_never_swept(client):
     assert g.code in server.games, "房主刚一掉线就删，没给宽限"
 
 
-def test_a_game_with_everyone_gone_is_paused_not_deleted(client):
-    """对局中全员掉线 30 分钟：转暂停进档案，记录一分不丢。
+def test_a_game_with_everyone_gone_is_deleted_after_the_grace_period(client):
+    """对局中全员掉线 30 分钟：直接删除，不再转暂停。
 
-    删掉是不行的——对局有状态，删了这局的记录就没了；而这 App 的立身之本之一
-    就是档案。暂停的对局本来就不出现在加入列表里，「长时间存在」的问题自动解决。
+    用户明确要求「没有真人的房间要删除」。对局一旦无人，继续挂在加入列表里
+    只会挡住真人找房；暂停归档是另一条手工路径，不该跟自动清理混在一起。
     """
-    from botc_automod import archive
-
     code, token = _started_room(client)
     g = server.games[code]
     assert g.phase == "night"
 
     _make_idle(code, server.IDLE_PLAYING - 60)
     asyncio.run(server.sweep_idle())
-    assert code in server.games, "还没到 30 分钟就把对局暂停了"
-    assert not list(archive.folder(server.DATA, "paused").glob("*.md")), "没到时间就写了 paused/"
+    assert code in server.games, "还没到 30 分钟就把对局删了"
+    assert not list((server.DATA / "games/paused").glob("*.md")), "没到时间就写了 paused/"
 
     _make_idle(code, server.IDLE_PLAYING + 60)
     asyncio.run(server.sweep_idle())
     assert code not in server.games, "全员掉线超过 30 分钟，对局还挂在 games 里"
     assert client.get("/api/games").json() == [], "掉了线的对局还留在加入列表里"
-    paused = list(archive.folder(server.DATA, "paused").glob("*.md"))
-    assert len(paused) == 1 and code in paused[0].name, [p.name for p in paused]
+    assert not list((server.DATA / "games/paused").glob("*.md")), "无真人房间被转进了 paused/"
     assert not (server.DATA / f"games/running/{code}.md").exists(), "running/ 里还留着掉了线的对局"
-    text = paused[0].read_text(encoding="utf-8")
-    assert "自动暂停" in text, "档案里没说明这局为什么进了已暂停，房主回来会犯糊涂"
-
-    # 房主能从档案里把它捞回来，房间码不变。
-    host = next(p for p in g.players.values() if p.is_host)
-    r = client.post(f"/api/archive/paused/{paused[0].name}/resume", json={"name": host.name})
-    assert r.status_code == 200, r.text
-    assert r.json()["code"] == code, "恢复之后房间码变了"
+    assert server._idle_since.get(code) is None, "删掉之后 _idle_since 没清"
+    assert client.post(f"/api/games/{code}/join", json={"name": "Late"}).status_code == 404
 
 
-def test_a_game_where_someone_is_still_connected_is_never_paused(client):
-    """还有一个人挂着就不暂停——他在等别人回来。"""
+def test_restart_keeps_the_original_idle_deadline(tmp_path, monkeypatch):
+    """重启不能把旧房间的闲置计时清零。
+
+    存档文件的 mtime 是最后一次服务端写入时间；真人断线时 finally 会广播并存档，
+    因此它可作为重启前「最后有人」的时间点。旧 running 文件加载后应立即继续计时，
+    而不是每次重启都再白赚 30 分钟。
+    """
+    monkeypatch.setattr(server, "DATA", tmp_path)
+    server.games.clear()
+    server.sockets.clear()
+    server._idle_since.clear()
+
+    g = Game("ABCD", "tb")
+    g.join("Host", is_host=True)
+    g.phase = "night"
+    server.save(g)
+    path = server.running_path(g.code)
+    old = time.time() - server.IDLE_PLAYING - 60
+    os.utime(path, (old, old))
+
+    server.games.clear()
+    server._idle_since.clear()
+    server.load_all()
+    assert g.code in server.games
+    assert server._idle_since[g.code] == pytest.approx(old, abs=1), "重启后闲置计时被重置成了现在"
+
+    asyncio.run(server.sweep_idle())
+    assert g.code not in server.games, "重启前就已超时的房间没有被立即清掉"
+    assert not path.exists()
+
+
+def test_a_game_where_someone_is_still_connected_is_never_deleted(client):
+    """还有一个人挂着就不能删——他在等别人回来。"""
     from botc_automod import archive
 
     code, token = _started_room(client)
@@ -765,7 +788,7 @@ def test_a_game_where_someone_is_still_connected_is_never_paused(client):
     with client.websocket_connect(f"/ws/{code}?token={host.token}"):
         _make_idle(code, server.IDLE_PLAYING * 4)
         asyncio.run(server.sweep_idle())
-        assert code in server.games, "还有人在线，对局被暂停了"
+        assert code in server.games, "还有人在线，对局被删了"
         assert not list(archive.folder(server.DATA, "paused").glob("*.md"))
 
 

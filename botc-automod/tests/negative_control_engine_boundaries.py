@@ -339,14 +339,6 @@ MUTATIONS = [
         "test_set_setting_validates_key_and_ranges",
     ),
     (
-        "set_setting 的 helper 范围守卫被拆 → 任何 helper 值都接受",
-        "            if value not in (helper.OFF, helper.LEARNERS, helper.EVERYONE):\n"
-        "                raise GameError(\"协助说书人是关（0）、学习者（1）或所有人（2）。\")",
-        "            if False:\n"
-        "                raise GameError(\"协助说书人是关（0）、学习者（1）或所有人（2）。\")",
-        "test_set_setting_validates_key_and_ranges",
-    ),
-    (
         "set_setting 的惊吓范围守卫被拆 → 任何惊吓值都接受",
         "            if value not in (scares.OFF, scares.LOW, scares.MEDIUM, scares.HIGH):\n"
         "                raise GameError(\"惊吓是关（0）、低（1）、中（2）或高（3）。\")",
@@ -492,14 +484,6 @@ MUTATIONS = [
         "        if t[\"kind\"] == \"player_character\" and not t[\"candidates\"]:\n            return False",
         "        if t[\"kind\"] == \"player_character\" and not t[\"candidates\"]:\n            return True",
         "test_fits_shrinks_or_drops_starved_choices",
-    ),
-    (
-        "_need_narration 的阶段守卫被拆 → 叙述结束后还能访问",
-        "        if self.phase != \"day\" or self.stage != \"narration\" or n is None:\n"
-        "            raise GameError(\"早晨的故事结束了。\")",
-        "        if False:\n"
-        "            raise GameError(\"早晨的故事结束了。\")",
-        "test_narration_rejects_after_the_story_ends",
     ),
     (
         "slayer_claim 的「已声明过」守卫被拆 → 能无限声明",

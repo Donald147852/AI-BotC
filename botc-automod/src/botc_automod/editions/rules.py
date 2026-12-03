@@ -1094,8 +1094,7 @@ class ScriptEdition(Edition):
                 if c and getattr(c, "death_prompt", None):
                     out.append(c.death_prompt(self, game, p))
                     break
-        if p.alive and not p.fake_dead and game.phase in ("day", "nominations", "defense", "vote") \
-                and game.stage != "narration":
+        if p.alive and not p.fake_dead and game.phase in ("day", "nominations", "defense", "vote"):
             for c in self.chars.values():
                 a = c.public_action(self, game, p)
                 if a and a["key"] not in es.get("claimed", {}).get(p.id, []):
