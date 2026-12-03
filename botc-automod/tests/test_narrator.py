@@ -1,4 +1,4 @@
-"""清晨说书人已取消：黎明必须直接进入逐人提名，旧存档也要迁移。"""
+"""清晨说书人已取消：黎明先进入白天自由讨论，旧存档也要迁移到该阶段。"""
 
 import pytest
 from test_engine import lobby
@@ -6,13 +6,13 @@ from test_engine import lobby
 from botc_automod.game import DEFAULT_SETTINGS, TOGGLES, GameError
 
 
-def test_dawn_goes_straight_to_nominations_even_with_legacy_setting():
+def test_dawn_goes_to_free_discussion_even_with_legacy_setting():
     g = lobby(7)
     g.settings["narrator"] = 1   # 旧存档/旧测试可能仍带这个键
     g.start()
     while g.phase not in ("day", "nominations"):
         g.advance()
-    assert g.phase == "nominations" and g.stage == "ask"
+    assert g.phase == "day"
     assert "narration" not in g.estate
     assert "narration" not in g.view_for(g.host.id)
 
@@ -25,7 +25,7 @@ def test_morning_narrator_setting_is_gone():
         g.set_setting("narrator", 1)
 
 
-def test_legacy_narration_state_migrates_to_open_nominations():
+def test_legacy_narration_state_migrates_to_free_discussion():
     g = lobby(7)
     g.start()
     g.phase = "day"
@@ -34,7 +34,7 @@ def test_legacy_narration_state_migrates_to_open_nominations():
     g.estate["narration"] = {"pid": g.host.id, "deaths": [], "facts": [], "story": ["旧故事"]}
 
     assert g.migrate_legacy_settings()
-    assert g.phase == "nominations" and g.stage == "ask"
+    assert g.phase == "day"
     assert "narration" not in g.estate
     assert "narrator" not in g.settings
 

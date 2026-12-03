@@ -632,7 +632,9 @@ def witch_curse_kills_a_nominator():
     if not doomed.alive:
         return ["被诅咒者在夜里就死了，这条场景跑不了"]
     # 官方：「如果他明天白天发起提名，他死亡」「尽管如此，他的提名仍然生效。」
-    # 新版黎明直接进入逐人提名，不需要再推进一步。
+    # 新版黎明先进入自由讨论；开始提名前先结束这一天中的讨论阶段。
+    if g.phase == "day":
+        g.advance()
     nominee = next(p for p in g.seated() if p.alive and p is not doomed)
     while g.asked() != doomed.id:
         g.pass_nomination(g.asked())
@@ -654,7 +656,9 @@ def witch_nominate_killing_the_demon_ends_the_game_immediately():
     to_night(g)
     other = safe_victim(g, avoid=[demon])
     night(g, {"witch": [demon.id], "fanggu": [other.id]})
-    # 新版黎明直接进入逐人提名，不需要再推进一步。
+    # 新版黎明先进入自由讨论；开始提名前先结束讨论。
+    if g.phase == "day":
+        g.advance()
     nominee = next(p for p in g.seated() if p.alive and p is not demon)
     while g.asked() != demon.id:
         g.pass_nomination(g.asked())
@@ -677,6 +681,8 @@ def witch_nominate_killing_the_last_good_ends_the_game_immediately():
     night_one(g)
     to_night(g)
     night(g, {"witch": [cursed.id], "fanggu": [other.id]})
+    if g.phase == "day":
+        g.advance()
     while g.asked() != cursed.id:
         g.pass_nomination(g.asked())
     g.nominate(cursed.id, demon.id)

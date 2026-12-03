@@ -12,7 +12,7 @@ from botc_automod.game import GameError
 
 
 def to_day(g, rng=None):
-    """推进到任一白天阶段；新版天亮后可能直接进入逐人提名。"""
+    """推进到任一白天阶段；新版天亮后先进入自由讨论。"""
     rng = rng or random.Random(3)
     while g.phase not in helper.DAY_PHASES:
         answer(g, rng)

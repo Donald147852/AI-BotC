@@ -64,20 +64,23 @@ def test_lobby_to_night_auto_mode():
     assert g.night == 1
 
 
-def test_night_to_nominations():
-    """dawn() 现在直接从 night 进入逐人提名，不再经过清晨故事。"""
+def test_night_to_free_discussion():
+    """黎明后先进入自由讨论，不自动开始逐人提名。"""
     g = rigged(["imp", "poisoner", "chef", "empath", "washerwoman", "monk", "soldier"], "tb")
     g.dawn()
-    assert g.phase == "nominations" and g.stage == "ask"
-    assert g.day == 1
+    assert g.phase == "day" and g.day == 1
+    assert g.asked() is None
+    assert g.nom_queue == []
+    assert g.remaining() is not None
 
 
 def test_day_to_nominations():
-    """open_nominations() 从 day 进入 nominations。"""
+    """自由讨论结束后，房主推进才依次收集提名。"""
     g = rigged(["imp", "poisoner", "chef", "empath", "washerwoman", "monk", "soldier"], "tb")
     g.dawn()
-    g.open_nominations()
-    assert g.phase == "nominations"
+    assert g.phase == "day"
+    g.advance()
+    assert g.phase == "nominations" and g.stage == "ask"
 
 
 def test_nominations_to_defense():
@@ -103,8 +106,8 @@ def test_start_vote_rejects_an_unfinished_nomination_round():
         g.start_vote()
 
 
-def test_all_defenses_finish_before_separate_votes_in_nomination_order():
-    """三笔提名统一辩护后，才按提名顺序逐笔投票，且不再穿插辩护。"""
+def test_one_shared_defense_then_separate_votes_in_nomination_order():
+    """三笔提名只经过一次统一辩护，随后按提名顺序逐笔投票，且不再穿插辩护。"""
     g = rigged(["imp", "poisoner", "chef", "empath", "washerwoman", "monk", "soldier"], "tb")
     g.dawn()
     players = list(g.seated())
@@ -132,18 +135,14 @@ def test_all_defenses_finish_before_separate_votes_in_nomination_order():
     assert [(n["nominator"], n["nominee"]) for n in g.nom_queue] == expected_queue
     assert g.phase == "defense"
 
-    # 三笔辩护依次结束；第三次 advance 才进入第一笔投票。
-    for index, (nominator, nominee) in enumerate(nominations):
-        assert g.phase == "defense"
-        assert g.current_nom["nominee"] == nominee.id
-        assert g.view_for(nominator.id)["day"]["current"]["auto"] is True
-        g.advance()
-        if index < 2:
-            assert g.phase == "defense", "全部辩护完成前不能开始任何一笔投票"
-            assert g.current_nom["nominee"] == nominations[index + 1][1].id
-
+    # 全部提名人共享一次辩护；结束时直接进入第一笔投票。
+    assert g.view_for(players[0].id)["day"]["queue"] == [
+        {"nominator": n.id, "nominee": t.id} for n, t in nominations
+    ]
+    g.advance()
     assert g.phase == "vote"
     assert g.current_nom["nominee"] == nominations[0][1].id
+
     for index, (nominator, nominee) in enumerate(nominations):
         assert g.phase == "vote"
         assert g.current_nom["nominee"] == nominee.id
@@ -160,6 +159,21 @@ def test_all_defenses_finish_before_separate_votes_in_nomination_order():
             assert g.phase == "vote", "后续投票之间不能重新进入辩护"
             assert g.current_nom["nominee"] == nominations[index + 1][1].id
     assert g.phase == "night"
+
+
+def test_vote_announcement_does_not_declare_execution_before_later_nominations():
+    """临时最高票只说暂时领先，不能提前宣布处决。"""
+    g = rigged(["imp", "poisoner", "chef", "empath", "washerwoman", "monk", "soldier"], "tb")
+    g.dawn()
+    g.open_nominations()
+    players = list(g.seated())
+    g.nominate(players[0].id, players[1].id)
+    finish_nomination_questions(g)
+    g.advance()
+    vote_out_nomination(g, yes=True)
+    messages = [e["text"] for e in g.public_log]
+    assert any("暂时领先，等待后续投票" in text for text in messages)
+    assert not any("即将被处决" in text for text in messages)
 
 
 def test_defense_to_vote():
@@ -203,6 +217,8 @@ def test_advance_routes_correctly():
     g = rigged(["imp", "poisoner", "chef", "empath", "washerwoman", "monk", "soldier"], "tb")
     while g.phase == "night":
         g.advance()
+    assert g.phase == "day"
+    g.advance()
     assert g.phase == "nominations" and g.stage == "ask"
 
 
