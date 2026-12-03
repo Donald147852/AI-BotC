@@ -223,12 +223,12 @@ class Slayer(Char):
     tip = "在城镇界面使用猎手按钮。"
 
     def public_action(self, R, game, p=None):
-        # 只有真实且能力正常的猎手能看到并使用；服务端 day_actions/do_day_action
-        # 也通过这里校验，不能仅靠前端隐藏。
-        if p is None or p.role != self.id or not R.works(game, p, self.id):
+        # 真实猎手无论能力是否生效都能发动；do_action 负责让醉毒状态只失效效果、
+        # 仍消耗次数。服务端 day_actions/do_day_action 也通过这里校验，不能仅靠前端隐藏。
+        if p is None or p.role != self.id:
             return None
         return {"key": "slayer", "label": "猎手开枪", "kind": "target", "public": True,
-                "help": "使用猎手能力射击一名玩家；只有能力正常时才会生效。"}
+                "help": "使用猎手能力射击一名玩家；醉酒或中毒时不会生效，但仍会消耗机会。"}
 
     def do_action(self, R, game, p, payload):
         es = game.estate

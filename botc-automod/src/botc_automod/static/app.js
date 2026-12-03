@@ -13,7 +13,7 @@ let S = null;               // latest state from the server
 let ws = null, wsTries = 0, wsOpen = false;
 let almanac = null;
 const ui = { modal: null, page: "town", settingsOpen: false, picks: [], taskId: null, nominate: null,
-             form: {}, editions: null, narratorHistory: [], narratorTotal: 0,
+             form: {}, editions: null, narratorHistory: [], narratorTotal: 0, narratorLoading: false,
              grid: null, lastLog: 0, seenTask: null, pendingRender: false, voice: null, result: false };
 
 // ---------- helpers ----------
@@ -879,15 +879,15 @@ function syncNarratorHistory() {
 }
 async function loadNarratorEarlier() {
   const s = session.get();
-  if (!s || ui.narratorBusy) return;
+  if (!s || ui.narratorBusy || ui.narratorLoading) return;
   const offset = Math.max(0, ui.narratorTotal - ui.narratorHistory.length);
   if (!offset) return;
-  ui.narratorBusy = true; render();
+  ui.narratorLoading = true; render();
   try {
     const r = await api(`/api/games/${encodeURIComponent(s.code)}/narrator?token=${encodeURIComponent(s.token)}&offset=${Math.max(0, offset - 100)}&limit=100`);
     ui.narratorHistory = [...(r.log || []), ...ui.narratorHistory].slice(-ui.narratorTotal);
   } catch (e) { toast(e.message); }
-  ui.narratorBusy = false; render();
+  ui.narratorLoading = false; render();
 }
 function narratorCard() {
   const n = S.me.narrator;
@@ -896,8 +896,8 @@ function narratorCard() {
   const log = ui.narratorHistory, older = Math.max(0, ui.narratorTotal - log.length);
   return `<div class="card stack"><h3>和说书人聊聊</h3>
     <p class="small muted">不限次数，说书人记得近期对话。它不知道任何秘密，也不会点名玩家。</p>
-    ${older ? `<button class="small" data-act="narrator-earlier" ${ui.narratorBusy ? "disabled" : ""}>${
-      ui.narratorBusy ? "正在载入…" : `加载更早的 ${Math.min(100, older)} 条消息`}</button>` : ""}
+    ${older ? `<button class="small" data-act="narrator-earlier" ${(ui.narratorBusy || ui.narratorLoading) ? "disabled" : ""}>${
+      (ui.narratorBusy || ui.narratorLoading) ? "正在载入…" : `加载更早的 ${Math.min(100, older)} 条消息`}</button>` : ""}
     ${log.length ? `<div class="msgs narrator" id="narrator-log">${log.map(m =>
       `<div class="msg ${m.role === "user" ? "mine" : ""}">${esc(m.content)}</div>`).join("")}</div>` : ""}
     <div class="row"><input id="narrator-q" class="grow" maxlength="200" placeholder="想问什么？"

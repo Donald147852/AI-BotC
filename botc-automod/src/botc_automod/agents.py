@@ -141,7 +141,11 @@ def _claim(game: Game, p: Player, rng: random.Random) -> str:
             bluffs = R.bluffs_for(game, p) or []
             taken = {m.get("claim") for m in game.estate.get("agent_mem", {}).values()}
             good = [r.name for r in R.roles.values() if r.type == "townsfolk" and r.name not in taken]
-            mem["claim"] = rng.choice([b for b in bluffs if b not in taken] or good)
+            # 声明不要求唯一；全部镇民都被别人声明过时允许重复，不能对空列表取样。
+            mem["claim"] = rng.choice(
+                [b for b in bluffs if b not in taken] or good
+                or [r.name for r in R.roles.values() if r.type == "townsfolk"]
+            )
         else:
             mem["claim"] = R.roles[p.shown].name
     return mem["claim"]

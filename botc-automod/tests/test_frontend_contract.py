@@ -6,8 +6,10 @@ So the kinds are read out of app.js itself and every character of every edition 
 put in a real game and made to produce its night task and its day action.
 """
 
+import json
 import random
 import re
+import subprocess
 from pathlib import Path
 
 import pytest
@@ -207,6 +209,43 @@ def test_escape_key_handler_is_global():
     src = APP.read_text(encoding="utf-8")
     assert 'document.addEventListener("keydown"' in src
     assert 'app.addEventListener("keydown"' not in src
+
+
+def test_narrator_history_request_survives_unrelated_state_broadcast():
+    """历史分页进行中，state 只能解除回复锁，不能解除分页锁而发出重复请求。"""
+    script = r"""
+const fs = require("fs");
+const vm = require("vm");
+const source = fs.readFileSync(process.argv[1], "utf8");
+const connect = source.slice(source.indexOf("function connect()"),
+    source.indexOf("// 对局结束：", source.indexOf("function connect()")));
+const load = source.slice(source.indexOf("async function loadNarratorEarlier()"),
+    source.indexOf("function narratorCard()", source.indexOf("async function loadNarratorEarlier()")));
+const requests = [], pending = [];
+let socket;
+const context = {
+  location: { protocol: "http:", host: "localhost" },
+  session: { get: () => ({ code: "ROOM", token: "TOKEN" }) },
+  WebSocket: class { constructor(url) { this.url = url; socket = this; } },
+  ui: { narratorBusy: false, narratorLoading: false, narratorTotal: 300,
+        narratorHistory: Array.from({ length: 200 }, (_, id) => ({ id })) },
+  render() {}, onState() {}, toast() {},
+  api(url) { requests.push(url); return new Promise(resolve => pending.push(resolve)); },
+};
+vm.createContext(context);
+vm.runInContext(connect + "\n" + load, context);
+vm.runInContext("connect(); loadNarratorEarlier();", context);
+vm.runInContext("ui.narratorBusy = true;", context);
+socket.onmessage({ data: JSON.stringify({ type: "state", state: {} }) });
+vm.runInContext("loadNarratorEarlier();", context);
+console.log(JSON.stringify({ requests: requests.length,
+  replyBusy: context.ui.narratorBusy, historyBusy: context.ui.narratorLoading }));
+"""
+    proc = subprocess.run(
+        ["node", "-e", script, str(APP)], text=True, capture_output=True, check=True,
+    )
+    result = json.loads(proc.stdout)
+    assert result == {"requests": 1, "replyBusy": False, "historyBusy": True}
 
 
 def test_narrator_history_cache_is_scoped_to_the_current_player():

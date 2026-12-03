@@ -69,6 +69,25 @@ def test_agent_only_gets_slayer_action_from_real_working_slayer(monkeypatch):
     assert calls == [(slayer.id, "slayer")]
 
 
+def test_evil_agent_can_claim_after_all_townsfolk_claims_are_taken():
+    """候选耗尽时允许重复镇民声明，不能对空列表取样导致 Agent 行动崩溃。"""
+    g, _ = table()
+    g.start()
+    R = g.edition
+    demon = next(p for p in g.seated() if p.role == "imp")
+    demon.role = demon.shown = "imp"
+    demon.alignment = "evil"
+    townsfolk = [r.name for r in R.roles.values() if r.type == "townsfolk"]
+    g.estate["bluffs"] = []
+    g.estate["agent_mem"] = {
+        f"other-{i}": {"claim": name} for i, name in enumerate(townsfolk)
+    }
+
+    claim = agents._claim(g, demon, random.Random(0))
+
+    assert claim in townsfolk
+
+
 def test_evil_agent_never_targets_its_team():
     g, host = table()
     g.start()

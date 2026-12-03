@@ -900,8 +900,8 @@ def test_virgin_loses_ability_even_when_nominator_survives():
     assert g.estate["virgin_used"].count(virgin.id) == 1
 
 
-def test_slayer_action_requires_the_real_working_role():
-    """非猎手、伪装猎手和能力失效的猎手都不能获得或直接使用射击动作。"""
+def test_slayer_action_requires_the_real_role():
+    """非猎手和伪装猎手不能获得或直接使用射击动作。"""
     R = EDITIONS["tb"]
     g = rigged(["imp", "poisoner", "chef", "empath", "washerwoman", "slayer", "soldier"], "tb")
     night(g)
@@ -916,10 +916,22 @@ def test_slayer_action_requires_the_real_working_role():
     with pytest.raises(GameError, match="现在不能这么做"):
         g.day_action(impostor.id, "slayer", {"target": target.id})
 
-    R.add_status(g, slayer.id, "poisoned", "测试", "never")
+
+@pytest.mark.parametrize("status", ["poisoned", "drunk"])
+def test_malfunctioning_slayer_can_spend_the_shot_through_day_action(status):
+    """醉酒或中毒只让射击无效，不能阻止真实猎手消耗每局一次机会。"""
+    R = EDITIONS["tb"]
+    g = rigged(["imp", "poisoner", "slayer", "chef", "empath", "washerwoman", "monk"], "tb")
+    night(g)
+    slayer, imp = by(g, "slayer"), by(g, "imp")
+    R.add_status(g, slayer.id, status, "测试", "never")
+    assert R.malfunction(g, slayer)
+
+    assert any(a["key"] == "slayer" for a in R.day_actions(g, slayer))
+    g.day_action(slayer.id, "slayer", {"target": imp.id})
+    assert imp.alive, "能力失效时射击不应杀死恶魔"
+    assert R.used(g, slayer, "slayer"), "真实猎手发动能力后应消耗机会"
     assert all(a["key"] != "slayer" for a in R.day_actions(g, slayer))
-    with pytest.raises(GameError, match="现在不能这么做"):
-        g.day_action(slayer.id, "slayer", {"target": target.id})
 
 
 def test_slayer_spends_the_ability_on_a_miss():
