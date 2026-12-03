@@ -32,7 +32,6 @@ from dataclasses import dataclass, field
 from . import seating
 from .decoys import decoy_task
 from . import helper, keywords, scares, textkit
-from .narrator import THEMES, story
 from .editions import EDITIONS, Edition
 from .editions.rules import edition_name
 
@@ -52,15 +51,13 @@ DEFAULT_SETTINGS = {
     "shabaloth_regurgitate": 0.3,  # chance per night the Shabaloth brings back a victim
     "demon_bluffs": 1,       # 1: the Demon gets 3 safe bluffs even with fewer than 7 players
     "karma": 1,              # 1: karma from night questions tilts the automod's random choices
-    "narrator": 1,           # 1: at dawn a random player reads a story of the night before the day starts
     "anon_chat": 0,          # 1: players may send chat messages without their name
     "show_votes": 1,         # 1: during a vote every seat shows its vote as it comes in (skull yes, angel no)
     "irl_tasks": 0,          # 1: keyword tasks each day: meet another player in person (keywords.py)
-    "helper": 0,             # helpful narrator: 0 off, 1 players marked as learning, 2 everyone (helper.py)
     "scares": 0,             # jump scares: 0 off, 1 low, 2 medium, 3 high (scares.py)
     "pipe": 1,               # 1: one player (default: Tommy) hears a falling pipe once a game (scares.py)
 }
-TOGGLES = {"demon_bluffs", "karma", "narrator", "irl_tasks", "anon_chat", "show_votes", "pipe"}
+TOGGLES = {"demon_bluffs", "karma", "irl_tasks", "anon_chat", "show_votes", "pipe"}
 CHANCES = {"misregister", "mayor_bounce", "pacifist_save", "tinker_chance", "shabaloth_regurgitate"}
 SCHEMA = 2  # bump when saved games from older versions cannot load
 
@@ -139,7 +136,6 @@ class NameTaken(GameError):
 
 class Game:
     mode = "auto"          # class defaults keep older saved games loadable
-    theme = "default"      # the narrator's setting (narrator.THEMES)
     artist_ready = False   # the server has a question translator for the Artist
     helper_llm = False     # 服务器是否有能陪玩家闲聊的语言模型（helper.py）
     pending: dict | None = None
@@ -163,7 +159,6 @@ class Game:
         self.layout = seating.layout("circle", seats=8)
         self.phase = "lobby"
         self.mode = "auto"
-        self.theme = "default"
         self.pending = None                  # night results the storyteller is reviewing
         self.stage = ""
         self.night = 0
@@ -375,13 +370,6 @@ class Game:
         if edition_id not in EDITIONS:
             raise GameError("未知剧本。")
         self.edition_id = edition_id
-
-    def set_theme(self, theme: str) -> None:
-        if self.phase != "lobby":
-            raise GameError("对局开始后主题就固定了。")
-        if theme not in THEMES:
-            raise GameError("未知主题。")
-        self.theme = theme
 
     def set_mode(self, mode: str) -> None:
         if self.phase != "lobby":
@@ -972,9 +960,6 @@ class Game:
             self.announce(line)
         if self._check_win():
             return
-        if self.settings.get("narrator", 1) and self.seated():
-            self._start_narration(deaths, facts)
-            return
         self._start_day()
 
     def _start_day(self) -> None:
@@ -1029,16 +1014,6 @@ class Game:
                 out.append({**m, "from": None} if m.get("anon") and m["from"] != pid else m)
         return out[-200:]
 
-    # Helpful narrator (helper.py) ------------------------------------------------------
-    def set_learner(self, pid: str, on: bool) -> None:
-        """The host marks a player as learning the game (or not)."""
-        self.p(pid)
-        learners = self.estate.setdefault("learners", [])
-        if on and pid not in learners:
-            learners.append(pid)
-        elif not on and pid in learners:
-            learners.remove(pid)
-
     # Small talk with the narrator ------------------------------------------------------
     def narrator_log(self, pid: str) -> list[dict]:
         """This player's conversation with the helpful narrator, oldest first."""
@@ -1089,39 +1064,6 @@ class Game:
                 self.edition.add_status(self, t.id, "poisoned", "Emma", "never")
                 self.estate["status"][-1]["prank"] = True
         self.estate["annoyed"] = True
-
-    # Narration: a random player tells the story of the night -----------------------
-    def _start_narration(self, deaths: list[str], facts: list[str]) -> None:
-        seated = self.seated()
-        pool = [p for p in seated if p.connected] or [p for p in seated if not p.agent] or seated
-        narrator = secrets.choice(pool)   # not self.rng: the pick must say nothing and change nothing
-        self.stage = "narration"
-        self.estate["narration"] = {"pid": narrator.id, "deaths": deaths, "facts": facts,
-                                    "story": self._story(deaths)}
-        self.set_timer(None)
-        self.say(f"{narrator.name}讲述昨夜的故事，请听。")
-
-    def _story(self, deaths: list[str]) -> list[str]:
-        return story(deaths, [p.name for p in self.seated() if self.living(p)], self.night, self.theme)
-
-    def _need_narration(self, pid: str, host_may: bool) -> dict:
-        n = self.estate.get("narration")
-        if self.phase != "day" or self.stage != "narration" or n is None:
-            raise GameError("早晨的故事结束了。")
-        if pid != n["pid"] and not (host_may and self.p(pid).is_host):
-            raise GameError("只有说书人才能这么做。")
-        return n
-
-    def new_story(self, pid: str) -> None:
-        n = self._need_narration(pid, host_may=False)
-        n["story"] = self._story(n["deaths"])
-
-    def finish_narration(self, pid: str | None = None) -> None:
-        """The narrator is done (or the host skips the story). The day starts."""
-        if pid is not None:
-            self._need_narration(pid, host_may=True)
-        self.estate.pop("narration", None)
-        self._start_day()
 
     # Day ---------------------------------------------------------------------------
     def open_nominations(self) -> None:
@@ -1402,8 +1344,6 @@ class Game:
                 self.send_pending()
             else:
                 self._finish_stage()
-        elif self.phase == "day" and self.stage == "narration":
-            self.finish_narration()
         elif self.phase == "day":
             self.open_nominations()
         elif self.phase == "nominations":
@@ -1454,6 +1394,23 @@ class Game:
         就原样保留。夜晚旧字段一并归零，实际结算本来就只认全员完成。
         """
         changed = False
+        if "narrator" in self.settings:
+            self.settings.pop("narrator", None)
+            changed = True
+        if "helper" in self.settings:
+            self.settings.pop("helper", None)
+            self.estate.pop("learners", None)
+            changed = True
+        if self.stage == "narration":
+            # 旧存档可能正卡在已取消的清晨故事页。清掉状态并直接进入逐人提名；
+            # 原本暂停的存档迁移后仍保持暂停。
+            was_paused = self.paused_left is not None
+            self.estate.pop("narration", None)
+            self.stage = ""
+            self._start_day()
+            if was_paused:
+                self.pause()
+            changed = True
         legacy = (self.settings.get("nom_ask", 60) == 60
                   and self.settings.get("defense") == 60
                   and self.settings.get("vote") == 30)
@@ -1490,9 +1447,6 @@ class Game:
         if key in TOGGLES:
             if value not in (0, 1):
                 raise GameError("这个选项是开（1）或关（0）。")
-        elif key == "helper":
-            if value not in (helper.OFF, helper.LEARNERS, helper.EVERYONE):
-                raise GameError("协助说书人是关（0）、学习者（1）或所有人（2）。")
         elif key == "scares":
             if value not in (scares.OFF, scares.LOW, scares.MEDIUM, scares.HIGH):
                 raise GameError("惊吓是关（0）、低（1）、中（2）或高（3）。")
@@ -1549,7 +1503,6 @@ class Game:
         view = {
             "game": {"code": self.code, "edition": {"id": ed.id, "name": ed.name},
                      "anon_chat": bool(self.settings.get("anon_chat", 0)),
-                     "theme": {"id": self.theme, "name": THEMES.get(self.theme, THEMES["default"])["name"]},
                      "mode": self.mode, "phase": self.phase, "artist_ready": self.artist_ready, "stage": self.stage, "label": self.label(),
                      "night": self.night, "day": self.day,
                      "timer": None if remaining is None else round(remaining),
@@ -1601,13 +1554,7 @@ class Game:
         view["rejoins"] = rejoins
         if me.is_host:
             view["host"] = {"script": self.script[-40:], "settings": self.settings,
-                            "learners": list(self.estate.get("learners", [])),
                             "pipe_target": scares.pipe_target(self)}
-        n = self.estate.get("narration") if self.stage == "narration" else None
-        if n:
-            view["narration"] = {"narrator": n["pid"]}
-            if n["pid"] == pid:
-                view["narration"].update(story=n["story"], facts=n["facts"])
         if self.is_storyteller(pid) and self.phase != "lobby":
             view["st"] = self._storyteller_view()
         if self.phase == "ended":

@@ -194,9 +194,6 @@ const vcls = id => ui.voice === id ? "speaking" : "";
 function voiceLines(what) {
   if (what === "script" && S?.host) return S.host.script.slice(-8)
       .map(e => ({ id: String(e.n), text: e.text }));
-  const n = S?.narration || {};
-  if (what === "story") return (n.story || []).map((t, i) => ({ id: "s" + i, text: t }));
-  if (what === "facts") return (n.facts || []).map((t, i) => ({ id: "f" + i, text: t }));
   return [];
 }
 
@@ -284,7 +281,7 @@ function planScares() {
   }
   for (const id of scared.due.keys()) if (!keep.has(id)) scared.due.delete(id);
 }
-const scareFree = () => S && ["day", "nominations", "defense"].includes(S.game.phase) && S.game.stage !== "narration"
+const scareFree = () => S && ["day", "nominations", "defense"].includes(S.game.phase)
   && !S.task && document.visibilityState === "visible" && !document.getElementById("scare");
 setInterval(() => {
   if (!scareFree()) return;
@@ -348,7 +345,7 @@ function pipeSound() {
 function timerCue(prev, now) {
   if (!S || prev == null || now == null || now >= prev || S.game.paused) return;
   const ph = S.game.phase;
-  if (!["day", "nominations", "defense", "vote"].includes(ph) || S.game.stage === "narration") return;
+  if (!["day", "nominations", "defense", "vote"].includes(ph)) return;
   if ((prev > 30 && now <= 30 && ph !== "vote" && ph !== "defense") || (prev > 10 && now <= 10)) cue("warn");
   else if (ph === "vote" && now <= 5 && now >= 1) cue("tick");
 }
@@ -475,7 +472,6 @@ function onState(state) {
       speech.stop();
       const ph = S.game.phase;
       if (ph === "night" && prev.game.phase !== "night") cue("night");
-      else if (ph === "day" && S.game.stage === "narration") cue(S.narration?.narrator === S.me.id ? "narrator" : "dawn");
       else if (ph === "day" && prev.game.phase !== "day") cue("dawn");
       else if (ph === "day") cue("day");
       else if (ph === "nominations" && prev.game.phase !== "nominations") cue("nominations");
@@ -539,7 +535,7 @@ function render() {
   }
   if (!S) { app.innerHTML = `<div class="card">正在连接…</div>`; return; }
   const g = S.game;
-  const overlay = (g.phase === "night" && !S.me.storyteller) || g.stage === "narration";
+  const overlay = (g.phase === "night" && !S.me.storyteller);
   let html = topBar() + (overlay ? "" : rejoinBanner());
   if (g.phase === "lobby") html += lobbyView();
   else {
@@ -548,7 +544,6 @@ function render() {
                     log: logView, host: hostView, chat: chatView };
     html += (pages[ui.page] || townView)();
     if (g.phase === "night" && !S.me.storyteller) html += nightView();
-    if (g.phase === "day" && g.stage === "narration" && S.narration) html += dawnView();
   }
   html += (ui.settingsOpen && !ui.modal ? '<button class="fan-backdrop" data-act="settings" aria-label="收起设置菜单" tabindex="-1"></button>' : "")
     + settingsFan() + featureModal();
@@ -765,14 +760,8 @@ function lobbyView() {
   if (me.is_host) {
     if (!ui.editions) api("/api/editions").then(e => { ui.editions = e; render(); }).catch(() => {});
     html += `<div class="card stack"><h3>剧本</h3>
-      ${ui.editions ? seg("edition", ui.editions.map(e => [e.id, EDITION_ZH[e.id] || e.name]), g.edition.id) : ""}</div>
-      <div class="card stack"><h3>主题</h3>
-      ${seg("theme", [["default", "默认"], ["jojo", "Jo Jo 的中秋之夜"]], g.theme.id)}
-      <p class="small muted">${g.theme.id === "jojo"
-        ? "爱荷华州埃姆斯市 Jo Jo 的公寓，一个下雨的寒冷秋夜。清晨的故事都发生在这里。"
-        : "渡鸦林悬崖，钟楼小镇的经典场景。清晨的故事都发生在这里。"}</p></div>`;
-  } else html += `<div class="card"><p>剧本：<b>${esc(EDITION_ZH[g.edition.id] || g.edition.name)}</b></p>
-      <p>主题：<b>${esc(g.theme.name)}</b></p></div>`;
+      ${ui.editions ? seg("edition", ui.editions.map(e => [e.id, EDITION_ZH[e.id] || e.name]), g.edition.id) : ""}</div>`;
+  } else html += `<div class="card"><p>剧本：<b>${esc(EDITION_ZH[g.edition.id] || g.edition.name)}</b></p></div>`;
   if (me.is_host && S.host) {
     const st = S.host.settings, on = k => st[k] ?? (["irl_tasks", "anon_chat"].includes(k) ? 0 : 1), tog = (k, label, help) => `<div class="stack"><p>${label}</p>
       <div class="seg"><button class="${on(k) ? "sel" : ""}" data-act="toggle" data-k="${k}" data-v="1">开</button>
@@ -783,9 +772,8 @@ function lobbyView() {
       ${tog("karma", "善恶值", "答对夜晚问题可以赚到善恶值。之后运气会稍稍偏向善恶值高的玩家。")}
       ${tog("show_votes", "在座位上显示投票", "投票期间每个座位会实时亮出自己的票：💀 表示要处决，😇 表示不要。关闭则票数一直藏到投票结束。")}
       ${tog("anon_chat", "匿名发言", "玩家可以发聊天消息——发到群里或发给某一个人——而不带自己的名字。没人知道是谁发的。")}
-      ${tog("irl_tasks", "暗号任务", "每天每名玩家都会拿到一个秘密暗号，必须在线下找到另一名玩家才能拿到对方的。暗号对了：善恶值 +2。没拿到：−1。拿到别人的：你 +1，对方 −1。需要开着善恶值。")}
-      ${tog("narrator", "清晨说书人", "黎明时随机一名玩家（生死皆可）念一段编的故事，讲夜晚的死者是怎么死的。他们点「完成」后，白天开始。")}</div>`
-      + scareCard() + helperCard();
+      ${tog("irl_tasks", "暗号任务", "每天每名玩家都会拿到一个秘密暗号，必须在线下找到另一名玩家才能拿到对方的。暗号对了：善恶值 +2。没拿到：−1。拿到别人的：你 +1，对方 −1。需要开着善恶值。")}</div>`
+      + scareCard();
   }
   if (me.is_host) html += `<div class="card stack"><h3>说书人</h3>
     ${seg("mode", [["auto", "自动"], ["human", "真人（我）"]], g.mode)}
@@ -827,24 +815,11 @@ function scareCard() {
       : `<p class="small muted">还没有人入座。</p>`}
       ${h.pipe_target ? "" : `<p class="small muted">不指定：没有「Tommy」在场。点一名玩家。</p>`}` : ""}</div>`;
 }
-// The host's helpful narrator controls: who may talk to the storyteller, and who is learning.
-function helperCard() {
-  const h = S.host, m = h.settings.helper ?? 0;
-  const b = (v, l) => `<button class="${m === v ? "sel" : ""}" data-act="helper" data-v="${v}">${l}</button>`;
-  const people = S.players.filter(p => p.seat != null || S.game.phase === "lobby");
-  return `<div class="card stack"><h3>和说书人聊聊</h3>
-    <div class="seg">${b(0, "关")}${b(1, "只给新手")}${b(2, "所有人")}</div>
-    <p class="small muted">玩家在「设置 → 我」里和说书人闲聊，不限次数，说书人记得近期对话。
-      它不知道任何秘密，也不会点名玩家，更不会告诉你谁是邪恶方。</p>
-    ${m === 1 ? `<p>点选正在学习的玩家：</p><div class="choice">${people.map(p =>
-      `<button class="${h.learners.includes(p.id) ? "sel" : ""}" data-act="learner" data-pid="${p.id}"
-        data-v="${h.learners.includes(p.id) ? 0 : 1}">${esc(p.name)}</button>`).join("")}</div>` : ""}</div>`;
-}
 // Keyword task: meet a player in person and enter their keyword (keywords.py).
 function keywordCard() {
   const k = S.me.irl;
   if (!k) return "";
-  const day = ["day", "nominations", "defense", "vote"].includes(S.game.phase) && S.game.stage !== "narration";
+  const day = ["day", "nominations", "defense", "vote"].includes(S.game.phase);
   const others = k.players.filter(id => id !== k.target && !k.found.includes(id));
   return `<div class="card stack keyword"><h3>暗号任务</h3>
     <p>你的暗号：<b class="code">${esc(k.word.toUpperCase())}</b>。只能当面告诉 <b>${esc(nameOf(k.give_to))}</b>。</p>
@@ -1015,7 +990,7 @@ function featureModal() {
   const views = { me: meView, grim: grimView, town: townView, almanac: almanacView, log: logView,
                   chat: chatView, settings: feelCard, priority: priorityView };
   const body = ui.modal === "host" && S.game.phase === "lobby"
-    ? hostLobby(S.players.filter(p => p.seat != null).length) + scareCard() + helperCard()
+    ? hostLobby(S.players.filter(p => p.seat != null).length) + scareCard()
     : (views[ui.modal] || hostView)();
   return `<div class="feature-backdrop"><section class="feature-modal" role="dialog"
     aria-modal="true" aria-labelledby="feature-title"><header class="feature-head">
@@ -1209,7 +1184,6 @@ function hostView() {
       ${set("defense", "每人的指控与辩护")}${set("vote", "每人的投票")}
       <h3>说书人概率（0 到 1）</h3>${set("misregister", "间谍/隐士看错")}${set("mayor_bounce", "镇长转移一次击杀")}
       <p class="small muted">改动在离开输入框时保存。从下一次计时开始生效。</p></div>
-    ${g.phase !== "ended" ? helperCard() : ""}
     ${g.phase !== "ended" ? `<div class="card stack"><h3>保存对局</h3>
       <p class="small muted">服务器每次变动后都会保存对局，所以崩溃也不会丢。
         导出会给你一份该文件的副本。暂停会让所有人都停下来；之后可以从「档案 · 已暂停」继续。</p>
@@ -1414,32 +1388,6 @@ function chatView() {
           style="width:auto"> 不署我的名字发送</label>` : ""}`}</div>`;
 }
 
-// ---------- dawn: the narrator tells the story of the night ----------
-function dawnView() {
-  const n = S.narration, mine = n.narrator === S.me.id;
-  let body;
-  if (mine) {
-    // The story and the deaths are read separately: the facts are the only true part, so
-    // the host reads them after the tale and can stop between the two.
-    body = `<h2>你是说书人</h2>
-      <p>把这段故事念给全镇听，或者讲你自己的版本。只有死亡是真的。
-        其余都是编的，人名随机挑选。</p>
-      <div class="row">${speechStop()}${speechButtons("story", "朗读故事")}${speechButtons("facts", "念死亡公告")}</div>
-      <div class="lines story">${n.story.map((l, i) =>
-        `<p class="${vcls("s" + i)}" data-voice="s${i}">${esc(l)}${speech.one("story", "s" + i)}</p>`).join("")}</div>
-      ${n.facts.length ? `<h3>然后宣布</h3><div class="lines">${n.facts.map((l, i) =>
-        `<p class="${vcls("f" + i)}" data-voice="f${i}"><b>${esc(l)}</b>${speech.one("facts", "f" + i)}</p>`).join("")}</div>` : ""}
-      <div class="stack"><button data-act="newstory">再给我一个故事</button>
-        <button class="primary big" data-act="narrationdone">清晨播报完成</button></div>`;
-  } else {
-    body = `<div class="done"><b>${esc(nameOf(n.narrator))} 是说书人</b>
-      放下手机，听今晚的故事。</div>
-      ${S.me.is_host ? `<p class="small muted" style="text-align:center">如果 ${esc(nameOf(n.narrator))} 念不了，
-        <button data-act="narrationdone">跳过故事直接开始白天</button></p>` : ""}`;
-  }
-  return `<div class="night dawn"><div class="inner">${rejoinBanner()}${forcedActions()}<h3>黎明，第${S.game.day}天</h3>${body}</div></div>`;
-}
-
 // ---------- actions ----------
 app.addEventListener("click", async ev => {
   if (ev.target.classList.contains("feature-backdrop")) { closeFeature(); return; }
@@ -1490,7 +1438,6 @@ app.addEventListener("click", async ev => {
         await download(await fetch(`/api/games/${s.code}/export`, { method: "POST", headers: { "Content-Type": "application/json" },
                                                                     body: JSON.stringify({ token: s.token }) })); return;
       }
-      case "narrationdone": speech.stop(); send({ type: "narration_done" }); return;
       case "addagent": send({ type: "add_agent" }); return;
       case "fillagents": send({ type: "fill_agents" }); return;
       case "thread": ui.thread = d.v; render(); return;
@@ -1507,10 +1454,7 @@ app.addEventListener("click", async ev => {
         scrollChatToBottom();
         return;
       }
-      case "newstory": speech.stop(); send({ type: "new_story" }); return;
       case "annoy": send({ type: "annoy" }); return;
-      case "helper": send({ type: "setting", key: "helper", value: +d.v }); return;
-      case "learner": send({ type: "learner", player: d.pid, on: d.v === "1" }); return;
       case "narrator": {
         const el = document.getElementById("narrator-q");
         const text = (el?.value || "").trim();
@@ -1562,7 +1506,6 @@ app.addEventListener("click", async ev => {
       case "pref": {
         if (d.k === "mode") { send({ type: "mode", mode: d.v }); return; }
         if (d.k === "edition") { send({ type: "edition", edition: d.v }); return; }
-        if (d.k === "theme") { send({ type: "theme", theme: d.v }); return; }
         const p = { ...S.me.prefs, [d.k]: d.v };
         send({ type: "prefs", team: p.team, style: p.style }); return;
       }

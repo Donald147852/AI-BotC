@@ -226,6 +226,11 @@ def _nominate(game: Game, now: float, rng: random.Random, speak: Speak) -> bool:
     p = game.p(asked)
     if not is_agent(p):
         return False
+    if p.id in game.nominators_today:
+        # 提名已写进对局，但 Agent 记忆可能没赶上（例如在两次保存之间重启）。
+        # 权威状态说这位已经答过题，直接过掉，不能每 tick 再提名一次。
+        game.pass_nomination(p.id)
+        return True
     if not game.living(p):
         # 提问途中被猎手打死之类：死人不能再提名，替他把这轮过掉，别让 ticker 抛异常。
         game.pass_nomination(p.id)
@@ -285,26 +290,6 @@ def _defend_and_vote(game: Game, now: float, rng: random.Random, speak: Speak) -
         game.vote(p.id, yes)
         changed = True
     return changed
-
-
-def _narrate(game: Game, now: float, speak: Speak) -> bool:
-    n = game.estate.get("narration")
-    if game.stage != "narration" or not n:
-        return False
-    p = game.p(n["pid"])
-    if not is_agent(p):
-        return False
-    mem = _mem(game, p)
-    if mem.get("narrated") != game.day:
-        mem["narrated"] = game.day
-        mem["narrate_at"] = now + 6
-        for line in n["story"] + n["facts"]:
-            speak(p.id, "", line)
-        return True
-    if now >= mem.get("narrate_at", 0):
-        game.finish_narration(p.id)
-        return True
-    return False
 
 
 # Chat replies ----------------------------------------------------------------------------
@@ -416,9 +401,6 @@ def act(game: Game, now: float, rng: random.Random | None = None, speak: Speak |
         game.estate["agent_replies"] = []   # the town is asleep
         return _night(game, now, rng)
     changed = _replies(game, now, rng, speak)
-    changed |= _narrate(game, now, speak)
-    if game.stage == "narration":
-        return changed
     changed |= _day(game, now, rng, speak)
     changed |= _nominate(game, now, rng, speak)
     changed |= _defend_and_vote(game, now, rng, speak)

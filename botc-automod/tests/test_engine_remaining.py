@@ -41,7 +41,6 @@ NAMES = "Ann Ben Cat Dan Eve Fay Gus Hal Ivy Jon Kim Lee Max Ned Oli".split()
 def lobby(n: int, seed: int = 1, mode: str = "auto", edition: str = "tb") -> Game:
     g = Game("TEST", seed=seed, edition_id=edition)
     g.set_room("circle", seats=max(n, 5))
-    g.settings["narrator"] = 0
     if mode == "human":
         g.join("Storyteller", is_host=True)
         g.set_mode("human")

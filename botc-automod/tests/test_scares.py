@@ -14,7 +14,6 @@ def day_game(n=5, level=scares.HIGH, pipe=1, names=None):
             p.name = name
     g.settings["scares"] = level
     g.settings["pipe"] = pipe
-    g.settings["narrator"] = 0
     g.start()
     while g.phase not in ("day", "nominations"):
         g.advance()

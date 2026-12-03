@@ -10,7 +10,7 @@ A 类（规则相关边界，submit_task/day_action/st_execute）已在 test_edi
 - D 类  夜晚结果编辑与游戏控制（edit_pending / add_pending / send_pending /
         set_setting / add_time / pause / resume / force_end / answer_rejoin）。
 - E 类  防御性守卫与杂项边界（p / _near / _need_seat / kill / remaining / rejoin /
-        set_character / _fits / _need_narration / slayer_claim / advance）。
+        set_character / _fits / slayer_claim / advance）。
 
 每条测试都配一条反向控制（见 negative_control_engine_boundaries.py）：
 把对应守卫拆掉，测试必须变红，否则说明这条测试没有判别力。
@@ -29,7 +29,6 @@ NAMES = "Ann Ben Cat Dan Eve Fay Gus Hal Ivy Jon Kim Lee Max Ned Oli".split()
 def lobby(n: int, seed: int = 1, mode: str = "auto") -> Game:
     g = Game("TEST", seed=seed)
     g.set_room("circle", seats=max(n, 5))
-    g.settings["narrator"] = 0
     if mode == "human":
         g.join("Storyteller", is_host=True)
         g.set_mode("human")
@@ -486,8 +485,8 @@ def test_set_setting_validates_key_and_ranges():
         g.set_setting("nonsense", 1)
     with pytest.raises(GameError, match="这个选项是开"):
         g.set_setting("demon_bluffs", 5)
-    with pytest.raises(GameError, match="协助说书人"):
-        g.set_setting("helper", 9)
+    with pytest.raises(GameError, match="未知设置"):
+        g.set_setting("helper", 2)
     with pytest.raises(GameError, match="惊吓"):
         g.set_setting("scares", 9)
     with pytest.raises(GameError, match="概率在 0 到 1 之间"):
@@ -697,14 +696,6 @@ def test_fits_shrinks_or_drops_starved_choices():
                         "allow_none": True}) is True
     # player_character 没候选 → 丢掉
     assert _Game._fits({"kind": "player_character", "candidates": []}) is False
-
-
-def test_narration_rejects_after_the_story_ends():
-    """_need_narration：早晨叙述结束后再调用 → 拒绝（game.py:886）。"""
-    g = rigged(["imp", "poisoner", "chef", "empath", "washerwoman", "monk", "soldier"])
-    assert g.phase == "night"
-    with pytest.raises(GameError, match="早晨的故事结束了"):
-        g._need_narration(g.seated()[0].id, host_may=True)
 
 
 def test_slayer_claim_rejects_a_second_shot():

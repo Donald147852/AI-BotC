@@ -559,39 +559,6 @@ def test_legacy_english_log_preserved():
         g.view_for(p.id)
 
 
-# ---------- 说书人旁白故事中文化（Task 8 验证发现的遗漏） ----------
-
-# 英文虚词/专有模板词：中文化后不应残留（专名 Jo Jo / Ames 例外，不在此列）
-_EN_LEFTOVER = (" the ", " The ", " and ", " was ", " were ", " they ", " They ",
-                "Nobody", "nobody", "Ravenswood", "snow", "clocktower", "Demon",
-                "mooncake", "moon", "dead", "Morning")
-
-
-def test_narrator_templates_are_chinese():
-    from botc_automod import narrator
-    for theme, t in narrator.THEMES.items():
-        for kind, lines in t.items():
-            if kind == "name":
-                continue
-            for line in lines:
-                # 每句都必须是中文表达
-                assert any("一" <= c <= "鿿" for c in line), f"{theme}/{kind} 非中文: {line}"
-                for en in _EN_LEFTOVER:
-                    assert en not in line, f"{theme}/{kind} 残留英文 {en!r}: {line}"
-
-
-def test_narrator_story_output_is_chinese():
-    from botc_automod.narrator import story
-    living = ["Ann", "Ben", "Cat", "Dan", "Eve"]
-    # 覆盖：首夜无死亡、次夜单死、多死、后续夜无死亡；default 与 jojo 两主题
-    for theme in ("default", "jojo"):
-        for night, deaths in ((1, []), (2, ["Ann"]), (3, ["Ann", "Ben"]), (4, [])):
-            text = "\n".join(story(deaths, living, night, theme=theme))
-            assert any("一" <= c <= "鿿" for c in text), f"{theme} 旁白非中文: {text}"
-            for en in _EN_LEFTOVER:
-                assert en not in text, f"{theme} 旁白残留英文 {en!r}: {text}"
-
-
 def test_agent_speech_is_chinese(monkeypatch):
     """整局驱动 agents：所有玩家可见发言（声明/提名/辩护/回复/旁白）不得残留英文模板。"""
     import random
@@ -600,7 +567,6 @@ def test_agent_speech_is_chinese(monkeypatch):
     clock = Clock(1_000_000.0)
     monkeypatch.setattr("time.time", clock)
     g, host = table(8, "tb", "auto")
-    g.settings["narrator"] = 1
     g.start()
     rng = random.Random(7)
     said = []
@@ -608,9 +574,6 @@ def test_agent_speech_is_chinese(monkeypatch):
         if g.phase == "ended":
             break
         clock.t += 0.5
-        n = g.estate.get("narration")
-        if g.stage == "narration" and n and not g.p(n["pid"]).agent and clock.t % 10 == 0:
-            g.finish_narration(n["pid"])   # 真人 narrator 点完成
         # 新版逐人提问：轮到真人 host 必须由测试立即回答，agent 不会代答。
         if g.asked() == host.id:
             g.pass_nomination(host.id)
@@ -1519,8 +1482,6 @@ def test_played_game_shows_no_english_to_players():
     只看「非机器字段」：id、枚举、房间码、玩家名都不算。这条判据抓的是
     静态扫描漏掉的那类——例如 announce() 写进公共日志的句子。
     """
-    from botc_automod.narrator import THEMES
-
     problems = []
 
     def walk(o, path="", out=None):
@@ -1541,10 +1502,10 @@ def test_played_game_shows_no_english_to_players():
         r"timer|paused|min_players|max_players|artist_ready|helper_llm|anon_chat|seat|seats|"
         r"rows|cols|cells|file|folder|path|key|kind|version|at|secs|nominator|nominee|"
         r"nominators|nominees|yes|no|voters)$")
-    # 剧本名与主题名由前端用 EDITION_ZH / theme 映射翻译（game.edition.id 是枚举），
+    # 剧本名由前端用 EDITION_ZH 映射翻译（game.edition.id 是枚举），
     # 服务端保留原名作 fallback 是对的；角色名（grimoire[].role.name）则必须中文。
     machine_path = re.compile(
-        r"\.game\.(edition\.name|theme\.name|edition)$|\.(edition|editions)$")
+        r"\.game\.(edition\.name|edition)$|\.(edition|editions)$")
 
     names = set()
     # 三个剧本都判：第 3 块起 bmr/snv 的角色名与技能也已中文化。
@@ -1569,12 +1530,6 @@ def test_played_game_shows_no_english_to_players():
                 if not cleaned or not _english_words(cleaned):
                     continue
                 problems.append(f"{edition} {path}: {s[:90]!r}")
-    # 主题显示名也走玩家视图（game.theme.name），一并在这里判。
-    # 主题名含人名（Jo Jo）等专有名词，只要求不是整句英文。
-    for tid, t in THEMES.items():
-        zh_words = [w for w in re.findall(r"[A-Za-z]{2,}", t["name"]) if w not in ("Jo", "Jo's")]
-        if zh_words:
-            problems.append(f"theme {tid}: {t['name']!r}")
     assert not problems, f"{len(problems)} 处英文泄漏：\n" + "\n".join(problems[:25])
 
 
@@ -1673,7 +1628,6 @@ def test_decoy_night_tasks_are_chinese():
 def test_execution_announcements_are_chinese():
     """处决时的 announce（公共日志）须中文：已死 / 未死 两条路径。"""
     g = lobby(5, "tb", 42, "auto")
-    g.settings["narrator"] = 0
     g.start()
     # 先处决一次（把玩家杀死），再处决同一名玩家 → 触发 "已经死了"
     target = g.seated()[0]
