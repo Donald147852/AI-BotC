@@ -1590,7 +1590,9 @@ def test_nomination_reason_is_chinese(monkeypatch):
     from botc_automod import agents
     from test_agents import chat_day, run
     g, host, clock, rng = chat_day(monkeypatch)
-    # chat_day 可能直接进入提名，先让真人 host 回答，agent 才会被问到。
+    # chat_day 可能停在自由讨论；先开始提名，真人与 Agent 才会依次被问到。
+    if g.phase == "day":
+        g.advance()
     if g.asked() == host.id:
         g.pass_nomination(host.id)
     seen = []

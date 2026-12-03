@@ -572,9 +572,9 @@ function topBar() {
   const g = S.game;
   let sub = "";
   if (g.phase === "night") sub = "夜晚行动";
-  else if (g.phase === "day") sub = "天亮了";
+  else if (g.phase === "day") sub = "白天自由讨论";
   else if (g.phase === "nominations") sub = S.day.asking != null ? `轮到 ${nameOf(S.day.asking)} 提名` : "提问结束";
-  else if (g.phase === "defense") sub = `${nameOf(S.day.current?.nominee)} 被提名`;
+  else if (g.phase === "defense") sub = "统一讨论与辩护";
   else if (g.phase === "vote") sub = `投票给 ${nameOf(S.day.current?.nominee)}`;
   else if (g.phase === "lobby") sub = `${EDITION_ZH[g.edition.id] || g.edition.name} 大厅`;
   else if (g.phase === "setup") sub = "说书人正在准备";
@@ -1037,14 +1037,20 @@ function townView() {
   let html = `<div class="card">${seatMap({ act: "player" })}
     <p class="small muted">★ 主持 · ● 还剩一票亡者票 · 红圈：即将死亡${d.needed ? ` · 处决需要 ${d.needed} 票` : ""}${
       d.current?.votes ? " · 💀 投票处决 · ➖ 弃权（不处决）" : ""}</p>
-    <p class="day-progress"><span class="${g.phase === "nominations" ? "now" : ""}">① 逐人询问</span> →
-      <span class="${g.phase === "defense" ? "now" : ""}">② 全部辩护</span> →
-      <span class="${g.phase === "vote" ? "now" : ""}">③ 按提名顺序投票</span></p></div>`;
+    <p class="day-progress"><span class="${g.phase === "day" ? "now" : ""}">① 自由讨论</span> →
+      <span class="${g.phase === "nominations" ? "now" : ""}">② 依次收集提名</span> →
+      <span class="${g.phase === "defense" ? "now" : ""}">③ 统一讨论/辩护</span> →
+      <span class="${g.phase === "vote" ? "now" : ""}">④ 按提名顺序投票</span></p></div>`;
+  if (g.phase === "day") html += `<div class="card"><h2>白天自由讨论</h2>
+    <p>所有人先自由讨论。讨论结束后开始提名，由房主推进到依次收集提名。</p></div>`;
   if (g.phase === "vote" && d.current && me.seat != null) html += voteCard();
-  if (g.phase === "defense" && d.current)
-    html += `<div class="card"><h2>${esc(nameOf(d.current.nominator))} 提名 ${esc(nameOf(d.current.nominee))}</h2>
-      <p>先指控，再辩护。所有人都辩护完之后，才按提名顺序开始投票。</p></div>`;
-  if (d.block) html += `<div class="card"><b>${esc(nameOf(d.block.pid))}</b> 将以 ${d.block.votes} 票被处决。</div>`;
+  if (g.phase === "defense" && d.current) {
+    const queue = d.queue.map(n => `<li>${esc(nameOf(n.nominator))} → <b>${esc(nameOf(n.nominee))}</b></li>`).join("");
+    html += `<div class="card"><h2>统一讨论与辩护</h2>
+      <p>今天的提名表：</p><ul class="log">${queue}</ul>
+      <p>所有人一起讨论一轮，结束后按提名顺序逐人投票。</p></div>`;
+  }
+  if (d.block) html += `<div class="card"><b>${esc(nameOf(d.block.pid))}</b> 暂时领先（${d.block.votes} 票），等待后续投票。</div>`;
   if (g.phase === "nominations") html += askCard();
   html += (me.day_actions || []).filter(a => !a.forced).map(dayActionCard).join("");
   if (d.history.length) html += `<div class="card"><h3>今天的投票</h3><ul class="log">${d.history.map(h =>
@@ -1160,8 +1166,8 @@ function logView() {
 
 function hostView() {
   const h = S.host, g = S.game;
-  const next = { night: "现在就结束夜晚阶段", day: "开放提名",
-                 nominations: "跳过当前提问", defense: "结束本次辩护", vote: "关闭投票" }[g.phase];
+  const next = { night: "现在就结束夜晚阶段", day: "开始提名",
+                 nominations: "跳过当前提问", defense: "结束统一讨论/辩护", vote: "关闭投票" }[g.phase];
   const set = (k, l) => `<label class="row"><span class="grow">${l}</span>
     <input type="number" data-setting="${k}" value="${h.settings[k]}" step="${k === "misregister" || k === "mayor_bounce" ? 0.05 : 5}"></label>`;
   const lines = [...h.script].reverse().slice(0, 8);
@@ -1180,8 +1186,7 @@ function hostView() {
           <button data-act="addtime" data-v="120">+2 分钟</button></div>`}
       ${next ? `<button class="big" data-act="advance">${next}</button>` : ""}</div>
     <div class="card stack"><h3>默认时长（秒）</h3>
-      ${set("nom_ask", "每人的提名思考")}
-      ${set("defense", "每人的指控与辩护")}${set("vote", "每人的投票")}
+      ${set("discussion", "白天自由讨论")}${set("nom_ask", "每人的提名时间")}${set("defense", "统一讨论与辩护")}${set("vote", "每人的投票")}
       <h3>说书人概率（0 到 1）</h3>${set("misregister", "间谍/隐士看错")}${set("mayor_bounce", "镇长转移一次击杀")}
       <p class="small muted">改动在离开输入框时保存。从下一次计时开始生效。</p></div>
     ${g.phase !== "ended" ? `<div class="card stack"><h3>保存对局</h3>

@@ -20,6 +20,28 @@ from botc_automod.editions import EDITIONS
 APP = Path(__file__).resolve().parent.parent / "src/botc_automod/static/app.js"
 
 
+def test_day_flow_shows_all_six_steps():
+    """白天页面完整展示自由讨论、提名、统一辩护、顺序投票四段进度。"""
+    src = APP.read_text(encoding="utf-8")
+    assert "① 自由讨论" in src
+    assert "② 依次收集提名" in src
+    assert "③ 统一讨论/辩护" in src
+    assert "④ 按提名顺序投票" in src
+    assert "白天自由讨论" in src
+    assert 'day: "开始提名"' in src
+    assert 'set("discussion", "白天自由讨论")' in src
+
+
+def test_shared_defense_shows_the_complete_nomination_table():
+    """统一辩护页必须展示完整提名表，而不是只显示当前第一名被提名者。"""
+    src = APP.read_text(encoding="utf-8")
+    assert "③ 统一讨论/辩护" in src
+    assert "今天的提名表" in src
+    assert "d.queue.map" in src
+    assert "结束统一讨论/辩护" in src
+    assert 'set("defense", "统一讨论与辩护")' in src
+
+
 def handled(variable: str) -> set[str]:
     """The kinds app.js branches on, e.g. `t.kind === "choose"` in nightView."""
     return set(re.findall(rf'{variable}\.kind === "(\w+)"', APP.read_text(encoding="utf-8")))

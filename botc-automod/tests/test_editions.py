@@ -26,8 +26,8 @@ def lobby(n, edition, seed=1, mode="auto"):
     return g
 
 
-def rigged(roles, edition, shown=None, seed=1, settings=None):
-    g = lobby(len(roles), edition, seed)
+def rigged(roles, edition, shown=None, seed=1, settings=None, mode="auto"):
+    g = lobby(len(roles), edition, seed, mode)
     R = g.edition
     for i, (p, r) in enumerate(zip(g.seated(), roles)):
         p.role = r
@@ -850,14 +850,45 @@ def test_chef_counts_dead_players_too():
         f"投毒者已死但仍与恶魔相邻，厨师应仍数到这一对：{texts}")
 
 
-def test_undertaker_learns_the_drunks_true_role():
+def test_godfather_gained_after_its_night_step_still_gets_first_night_info():
+    """教父在夜晚顺序走过之后才获得，也必须补发首夜外来者信息。"""
+    g = rigged(["zombuul", "po", "chambermaid", "sailor", "minstrel", "gossip", "gambler"], "bmr", mode="human")
+    p = g.seated()[1]
+    g.night, g.phase = 2, "night"
+    p.role = p.shown = "godfather"
+    R = g.edition
+    R.mark_ability(g, p, "godfather")
+    ctx = Ctx(g, {}, "A", R)
+    R._deferred_first_night(ctx, R.other_order)
+    assert any(t["kind"] == "info" and "在场的外来者" in "".join(t["lines"])
+               for t in ctx.out.get(p.id, [])), ctx.out
+
+
+def test_godfather_gained_before_its_night_step_gets_info_once():
+    """教父在自己的夜晚回合前获得，也要补报首夜信息，且只能报一次。"""
+    g = rigged(["zombuul", "po", "chambermaid", "sailor", "minstrel", "gossip", "gambler"], "bmr")
+    p = g.seated()[1]
+    g.night, g.phase = 2, "night"
+    p.role = p.shown = "godfather"
+    R = g.edition
+    R.mark_ability(g, p, "godfather")
+    ctx = Ctx(g, {}, "A", R)
+    R.chars["godfather"].step(R, ctx)
+    R._deferred_first_night(ctx, R.other_order)
+    lines = [line for t in ctx.out[p.id] for line in t["lines"]]
+    assert sum("在场的外来者" in line for line in lines) == 1, lines
+
+
+@pytest.mark.parametrize("mode", ["auto", "human"])
+def test_undertaker_learns_the_drunks_true_role(mode):
     """送葬者得知被处决玩家的真实角色，不是他以为的那个（官方范例）。
 
     官方范例：「以为自己是贞洁者的酒鬼今天被处决。送葬者被展示了酒鬼标记，
     因为送葬者得知的是玩家实际角色，而不是玩家以为的那个角色。」
+    自动与人工说书人都必须把这条被动信息主动送进玩家笔记。
     """
     g = rigged(["undertaker", "drunk", "empath", "monk", "washerwoman", "soldier", "imp"], "tb",
-               shown={1: "virgin"})
+               shown={1: "virgin"}, mode=mode)
     drunk, ut = by(g, "drunk"), by(g, "undertaker")
     assert drunk.role == "drunk" and drunk.shown == "virgin"
     night(g)                       # 第一夜
@@ -869,6 +900,20 @@ def test_undertaker_learns_the_drunks_true_role():
     texts = [e["text"] for e in ut.log]
     assert any("酒鬼" in t and drunk.name in t for t in texts), (
         f"送葬者应告知酒鬼的真实角色：{texts}")
+
+
+def test_undertaker_gets_no_information_when_nobody_was_executed():
+    """平票或无人被处决时，送葬者不能拿到虚假的死者身份。"""
+    g = rigged(["undertaker", "drunk", "empath", "monk", "washerwoman", "soldier", "imp"], "tb")
+    ut = by(g, "undertaker")
+    night(g)
+    ensure_nominations(g)
+    finish_asking(g)
+    while g.phase == "defense":
+        g.advance()
+    assert g.phase == "night"
+    night(g)
+    assert not any("今天被处决的玩家" in e["text"] for e in ut.log)
 
 
 def test_virgin_loses_ability_even_when_nominator_survives():
@@ -1883,8 +1928,8 @@ def test_submit_task_rejects_invalid_responses():
     g4 = rigged(["fanggu", "witch", "dreamer", "clockmaker", "seamstress", "philosopher", "mutant"], "snv")
     ph4 = by(g4, "philosopher")
     task4 = next(t for t in ph4.tasks if t["kind"] == "character")
-    night(g4)  # 新版黎明直接进入逐人提名
-    assert g4.phase == "nominations"
+    night(g4)  # 第一夜结束后先进入白天自由讨论
+    assert g4.phase == "day"
     with pytest.raises(GameError, match="现在不是夜晚"):
         g4.submit_task(ph4.id, task4["id"], task4["options"][0]["id"])
 
@@ -1895,7 +1940,7 @@ def test_day_action_rejects_unknown_and_invalid_inputs():
     g = rigged(["imp", "recluse", "chef", "empath", "washerwoman", "slayer", "soldier"], "tb")
     sl = by(g, "slayer")
     night(g)
-    assert g.phase == "nominations"
+    assert g.phase == "day"
 
     # 1) 未知 key → game.py:1028
     with pytest.raises(GameError, match="现在不能这么做"):
@@ -1916,7 +1961,7 @@ def test_st_execute_validates_state_and_resolves_execution():
     # --- 非人类说书人模式（auto）→ 拒绝（game.py:729）---
     g = rigged(["imp", "recluse", "chef", "empath", "washerwoman", "monk", "soldier"], "tb")
     night(g)
-    assert g.phase == "nominations"
+    assert g.phase == "day"
     target = g.seated()[3]
     with pytest.raises(GameError, match="只有人类说书人"):
         g.st_execute(target.id)
@@ -1937,7 +1982,7 @@ def test_st_execute_validates_state_and_resolves_execution():
                         "tinker_chance": 0.0, "shabaloth_regurgitate": 0.0})
     g2.begin_night()
     night(g2)
-    assert g2.phase == "nominations"
+    assert g2.phase == "day"
 
     # 非白天阶段 → 拒绝（game.py:733）
     g2.phase = "night"

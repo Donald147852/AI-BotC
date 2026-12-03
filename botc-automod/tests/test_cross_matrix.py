@@ -66,6 +66,40 @@ def test_character_branches_sample(ed, step):
     assert not bad, "\n".join(bad[:20])
 
 
+@pytest.mark.parametrize("ed", ["tb", "bmr", "snv"])
+@pytest.mark.parametrize("mode", ["auto", "human"])
+@pytest.mark.parametrize("seed", [1, 7, 19])
+def test_storyteller_info_reaches_notes_in_both_modes(ed, mode, seed):
+    """三种剧本在自动与人工说书人模式下，所有产生的被动信息都必须进入笔记。"""
+    from test_editions import lobby, play
+
+    g = lobby(9, ed, seed, mode)
+    g.estate["audit"] = []
+    g.start()
+    play(g, random.Random(seed * 7919 + 9), steps=4000)
+    assert g.phase == "ended", f"对局未结束：{g.phase}/{g.stage}"
+    assert g.estate["audit"], "测试没有产生任何说书人信息"
+    assert cross_matrix.game_problems(g) == []
+
+
+def test_info_delivery_counts_repeated_messages(monkeypatch):
+    """同一文案第二次应发却没发时，不能被第一条历史笔记掩盖。"""
+    from types import SimpleNamespace
+
+    player = SimpleNamespace(log=[{"text": "本轮信息"}])
+    game = SimpleNamespace(
+        p=lambda pid: player,
+        estate={"audit": [
+            {"pid": "p", "key": "empath", "lines": ["本轮信息"]},
+            {"pid": "p", "key": "empath", "lines": ["本轮信息"]},
+        ]},
+    )
+    monkeypatch.setattr(cross_matrix, "check_game", lambda g: [])
+    assert cross_matrix.game_problems(game) == [
+        "empath 的信息没有进入玩家笔记：本轮信息"
+    ]
+
+
 def test_role_change_paths_follow_the_official_text():
     """官方「换角色」那一类能力的逐条判定（小恶魔传星、红唇女郎接棒、方古侵染、
     麻脸巫婆、女巫诅咒、理发师换角色）。每条官方原文都抄在 role_changes.py 的注释里。"""

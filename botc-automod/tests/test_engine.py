@@ -39,7 +39,9 @@ def by(g: Game, role: str):
 
 
 def finish_nomination_questions(g: Game) -> None:
-    """让当前被问到的玩家依次放弃，直到所有提名询问完成。"""
+    """先结束自由讨论，再让当前被问到的玩家依次放弃，直到提名询问完成。"""
+    if g.phase == "day":
+        g.advance()
     while g.asked() is not None:
         g.pass_nomination(g.asked())
 
@@ -164,7 +166,8 @@ def test_random_games_always_finish(seed):
         if g.phase == "night":
             finish_night(g)
         elif g.phase == "day":
-            shooters = [p for p in g.alive() if not p.slayer_claimed]
+            shooters = [p for p in g.alive() if not p.slayer_claimed
+                        and any(a["key"] == "slayer" for a in g.edition.day_actions(g, p))]
             if shooters and rng.random() < 0.2:
                 g.slayer_claim(rng.choice(shooters).id, rng.choice(g.seated()).id)
             if g.phase == "day":

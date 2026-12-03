@@ -265,20 +265,24 @@ def _defend_and_vote(game: Game, now: float, rng: random.Random, speak: Speak) -
     nom = game.current_nom
     if not nom:
         return False
-    nominee = game.p(nom["nominee"])
+    nominees = ([game.p(n["nominee"]) for n in game.nom_queue]
+                if game.phase == "defense" else [game.p(nom["nominee"])])
     for p in agents(game):
         mem = _mem(game, p)
-        key = f"{game.day}:{nom['nominee']}"
-        if p is nominee and game.phase == "defense" and mem.get("defended") != key:
-            mem["defended"] = key
-            claim = _claim(game, p, rng)
-            _talk(game, p, now, DEFEND,
-                  rng.choice([f"我是{claim}，真的。处决我只会帮恶魔。",
-                              f"不是我！我是{claim}，去看看别人吧。",
-                              f"我是善良的{claim}，别把今天的处决浪费在我身上。"]), speak, force=True)
-            changed = True
+        if game.phase == "defense":
+            for nominee in nominees:
+                key = f"{game.day}:{nominee.id}"
+                if p is nominee and game.living(p) and mem.get("defended") != key:
+                    mem["defended"] = key
+                    claim = _claim(game, p, rng)
+                    _talk(game, p, now, DEFEND,
+                          rng.choice([f"我是{claim}，真的。处决我只会帮恶魔。",
+                                      f"不是我！我是{claim}，去看看别人吧。",
+                                      f"我是善良的{claim}，别把今天的处决浪费在我身上。"]), speak, force=True)
+                    changed = True
         if game.phase != "vote" or p.id in nom["votes"] or not game.can_vote(p) or rng.random() >= ACT_CHANCE:
             continue
+        nominee = game.p(nom["nominee"])
         if _evil(game, p):
             yes = not _evil(game, nominee)
         elif p is nominee:

@@ -1,13 +1,12 @@
 """The automated storyteller: game state, phases, timers and votes.
 
 Phase cycle:
-    lobby -> [setup] -> night (stage A, stage B) -> day -> nominations
-          -> [defense -> vote]* -> night -> ... -> ended
-
-The day has one fixed order, and no free-discussion timer in front of it:
-open_nominations() asks every living player, in seat order, one at a time,
-whether they nominate; the nominees are then defended and voted in the order
-they were nominated; the day ends after the last vote.
+    lobby -> [setup] -> night (stage A, stage B) -> day
+          -> nominations -> defense -> vote* -> night -> ... -> ended
+The day starts with free discussion. The host then starts nominations, asks every
+living player in seat order whether they nominate; all nominees share one
+discussion/defense round before votes are cast in nomination order. The highest
+vote count executes its nominee; a tie for the highest count means no execution.
 
 Character rules live in the edition (editions/). This module never
 looks at a character by name.
@@ -36,10 +35,10 @@ from .editions import EDITIONS, Edition
 from .editions.rules import edition_name
 
 DEFAULT_SETTINGS = {
-    # 白天的顺序固定为「依次询问提名 → 依次辩护 → 依次投票」（见 open_nominations），
-    # 所以没有「先自由讨论再提名」这一段：讨论就在辩护计时里进行，聊天框也一直开着。
+    # 白天顺序：自由讨论 → 依次收集提名 → 一轮统一讨论/辩护 → 依次投票。
+    "discussion": 300,      # s 白天自由讨论时间
     "nom_ask": 300,          # s 每名玩家决定「提名谁」的思考时间
-    "defense": 480,          # s 每名被提名者的指控与辩护
+    "defense": 480,          # s 所有被提名者共享的讨论与辩护
     "vote": 270,             # s 每名被提名者的投票
     # 下面两个键仅为兼容旧存档而保留；夜晚已不设计时器，全员完成后立即推进。
     "night_min": 0,
@@ -140,7 +139,7 @@ class Game:
     helper_llm = False     # 服务器是否有能陪玩家闲聊的语言模型（helper.py）
     pending: dict | None = None
     # 白天「依次询问提名」的状态。类级默认值（不可变）让改动之前存下的对局也能读：
-    # 旧存档走到 nominations/defense/vote 时，_next_ask()/_begin_one() 靠这些空值
+    # 旧存档走到 nominations/defense/vote 时，_next_ask()/_start_defense() 靠这些空值
     # 把当天收尾（见 _start_defense），不会 AttributeError。
     ask_order: tuple = ()
     ask_index = 0
@@ -964,11 +963,12 @@ class Game:
 
     def _start_day(self) -> None:
         self.stage = ""
-        self.say(f"第{self.day}天开始。先提名：从第一位玩家开始依次询问，"
-                 "所有人都问完之后，按提名顺序辩护，再按同样的顺序投票。")
+        self.say(f"第{self.day}天开始。现在先自由讨论；讨论结束后开始提名，"
+                 "从第一位玩家依次询问。所有人都问完之后，统一讨论与辩护一轮，"
+                 "再按提名顺序投票。最高票者被处决，最高票并列则无人被处决。")
         keywords.assign(self)
         scares.plan(self)
-        self.open_nominations()
+        self.set_timer(self.settings["discussion"])
 
     # Chat ----------------------------------------------------------------------------
     # Messages live in estate["chat"]. A message has "to": None for everyone, or one
@@ -1079,7 +1079,7 @@ class Game:
         self.ask_order = [p.id for p in self.seated() if self.living(p)]
         self.ask_index = 0
         self.say("提名开始。从第一位玩家开始依次询问是否提名，"
-                 f"所有人都被问过之后，按提名顺序辩护并投票；处决至少需要{self.votes_needed()}票。")
+                 f"所有人都被问过之后，先统一讨论与辩护一轮，再按提名顺序投票；处决至少需要{self.votes_needed()}票。")
         self._ask_next()
 
     def votes_needed(self) -> int:
@@ -1151,22 +1151,17 @@ class Game:
         self._next_ask()
 
     def _start_defense(self) -> None:
-        """提问结束。按提名顺序逐个辩护；一个人都没提名，今天就到此为止。"""
+        """提问结束。所有被提名者共享一轮讨论/辩护；没人提名就直接结束今天。"""
         if not self.nom_queue:
             self.say("今天没有人被提名。")
             self.end_day()
             return
         self.phase = "defense"
         self.defense_index = 0
-        self._begin_one()
-
-    def _begin_one(self) -> None:
-        """进入第 defense_index 名被提名者的辩护。"""
-        nom = self.current_nom = self.nom_queue[self.defense_index]
-        self.phase = "defense"
-        nominee = self.p(nom["nominee"])
-        self.say(f"{self.p(nom['nominator']).name}说明为什么提名{nominee.name}，"
-                 f"然后{nominee.name}进行辩护。")
+        # 保留当前提名作为第一笔投票的上下文；这一轮里所有被提名者都可以发言。
+        self.current_nom = self.nom_queue[0]
+        names = "、".join(self.p(n["nominee"]).name for n in self.nom_queue)
+        self.say(f"今天的提名表：{names}。现在所有人统一讨论与辩护一轮，之后按提名顺序投票。")
         self.set_timer(self.settings["defense"])
 
     def start_vote(self) -> None:
@@ -1244,7 +1239,7 @@ class Game:
         if count >= needed and count > top:
             self.block = {"pid": nominee.id, "votes": count}
             self.estate["tie_votes"] = 0
-            self.announce(f"{nominee.name}获得{count}票（{who}）。{nominee.name}即将被处决。")
+            self.announce(f"{nominee.name}获得{count}票（{who}）。{nominee.name}暂时领先，等待后续投票。")
         elif count >= needed and count == top:
             self.block = None
             self.estate["tie_votes"] = count
@@ -1349,18 +1344,13 @@ class Game:
         elif self.phase == "nominations":
             self._next_ask()      # 计时结束：这位不提名，问下一位
         elif self.phase == "defense":
-            # 改动之前存下的辩护存档没有 nom_queue；继续点击时直接收尾，不能索引空列表。
+            # 统一讨论/辩护只进行一次；结束后直接从第一笔提名开始投票。
             if not self.nom_queue:
                 self.end_day()
                 return
-            # 先让所有被提名者依次辩护；全部辩护完，才从第一名开始投票。
-            self.defense_index += 1
-            if self.defense_index < len(self.nom_queue):
-                self._begin_one()
-            else:
-                self.defense_index = 0
-                self.current_nom = self.nom_queue[0]
-                self.start_vote()
+            self.defense_index = 0
+            self.current_nom = self.nom_queue[0]
+            self.start_vote()
         elif self.phase == "vote":
             self.close_vote()
 
@@ -1402,7 +1392,7 @@ class Game:
             self.estate.pop("learners", None)
             changed = True
         if self.stage == "narration":
-            # 旧存档可能正卡在已取消的清晨故事页。清掉状态并直接进入逐人提名；
+            # 旧存档可能正卡在已取消的清晨故事页。清掉状态并进入白天自由讨论；
             # 原本暂停的存档迁移后仍保持暂停。
             was_paused = self.paused_left is not None
             self.estate.pop("narration", None)
@@ -1415,9 +1405,9 @@ class Game:
                   and self.settings.get("defense") == 60
                   and self.settings.get("vote") == 30)
         if legacy:
-            timer_key = {"nominations": "nom_ask", "defense": "defense", "vote": "vote"}.get(self.phase)
+            timer_key = {"day": "discussion", "nominations": "nom_ask", "defense": "defense", "vote": "vote"}.get(self.phase)
             added = DEFAULT_SETTINGS[timer_key] - self.settings.get(timer_key, 60) if timer_key else 0
-            for key in ("nom_ask", "defense", "vote"):
+            for key in ("discussion", "nom_ask", "defense", "vote"):
                 self.settings[key] = DEFAULT_SETTINGS[key]
                 changed = True
             # 正在进行的旧计时也同步拉长，不必等下一次阶段才生效。

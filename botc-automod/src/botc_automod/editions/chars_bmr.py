@@ -379,14 +379,20 @@ class Godfather(Char):
         return choose(self.id, self.name, "今天有一名外来者死亡。选择一名玩家：他死亡。", 1,
                       everyone(game))
 
+    def resolve(self, R, ctx, p, ans):
+        g = ctx.game
+        if not ctx.first and R.ability_since(g, p, self.id) != g.night:
+            return
+        outs = [R.roles[x.role].name for x in g.seated() if R.type_of(x.role) == "outsider"]
+        if not R.truthful(g, p, self.id):
+            outs = [r.name for r in g.rng.sample([r for r in R.roles.values() if r.type == "outsider"], 2)]
+        ctx.tell(p, self.name, ["在场的外来者：" + ("、".join(outs) or "无") + "。"], self.id)
+
     def step(self, R, ctx):
         g = ctx.game
         for p in R.acting(g, self.id):
             if ctx.first:
-                outs = [R.roles[x.role].name for x in g.seated() if R.type_of(x.role) == "outsider"]
-                if not R.truthful(g, p, self.id):
-                    outs = [r.name for r in g.rng.sample([r for r in R.roles.values() if r.type == "outsider"], 2)]
-                ctx.tell(p, self.name, ["在场的外来者：" + ("、".join(outs) or "无") + "。"], self.id)
+                self.resolve(R, ctx, p, None)
                 continue
             ans = ctx.answer(p, self.id)
             if ans:

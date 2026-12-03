@@ -155,6 +155,8 @@ class Char:
         """This character's place in the night order."""
         for p in R.acting(ctx.game, self.id):
             self.resolve(R, ctx, p, ctx.answer(p, self.id))
+            if self.first_night:
+                ctx.resolved.add((p.id, self.id))
 
     def resolve(self, R: ScriptEdition, ctx: Ctx, p: Player, ans) -> None:
         pass
@@ -192,6 +194,7 @@ class Ctx:
         self.stage = stage
         self.out: dict[str, list[dict]] = defaultdict(list)   # stage B tasks
         self.messages: dict[str, list[str]] = defaultdict(list)  # stage B results
+        self.resolved: set[tuple[str, str]] = set()  # abilities already resolved this night
 
     def answer(self, p: Player, key: str):
         return self.answers.get(p.id, {}).get(key)
@@ -851,11 +854,14 @@ class ScriptEdition(Edition):
         if ctx.first:
             return
         for cid, c in self.chars.items():
-            if not (c.first_night and not c.other_nights) or cid in order:
+            if not c.first_night:
                 continue
             for p in self.acting(game, cid):
+                if (p.id, cid) in ctx.resolved:
+                    continue
                 if self.ability_since(game, p, cid) == game.night:
                     c.resolve(self, ctx, p, ctx.answer(p, cid))
+                    ctx.resolved.add((p.id, cid))
 
     def resolve_b(self, game: Game, answers: dict[str, dict],
                   stage_tasks: dict[str, dict[str, dict]] | None = None) -> dict[str, list[str]]:

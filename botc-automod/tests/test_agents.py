@@ -37,6 +37,51 @@ def test_agent_recovers_when_nomination_was_saved_before_its_memory_marker(monke
     assert g.asked() != first.id
 
 
+def test_agents_defend_every_nominee_in_the_shared_defense_round(monkeypatch):
+    """统一辩护轮里，每名被提名 Agent 都必须有机会发言一次。"""
+    g, _ = table()
+    g.start()
+    while g.phase != "nominations":
+        g.advance()
+    bots = agents.agents(g)
+    planned = {bots[0].id: bots[3].id, bots[1].id: bots[4].id, bots[2].id: bots[5].id}
+    while g.asked() is not None:
+        pid = g.asked()
+        if pid in planned:
+            g.nominate(pid, planned[pid])
+        else:
+            g.pass_nomination(pid)
+    assert g.phase == "defense"
+
+    spoken = []
+    monkeypatch.setattr(agents, "_talk", lambda game, p, *args, **kwargs: spoken.append(p.id) or True)
+    assert agents._defend_and_vote(g, 1000, random.Random(1), lambda *args: None)
+    assert sorted(spoken) == sorted([bots[3].id, bots[4].id, bots[5].id])
+
+
+def test_agents_do_not_defend_a_nominee_who_died_during_shared_defense(monkeypatch):
+    """统一辩护期间被提名者死亡后，不再以存活被提名者身份发言。"""
+    g, _ = table()
+    g.start()
+    while g.phase != "nominations":
+        g.advance()
+    bots = agents.agents(g)
+    planned = {bots[0].id: bots[3].id, bots[1].id: bots[4].id, bots[2].id: bots[5].id}
+    while g.asked() is not None:
+        pid = g.asked()
+        if pid in planned:
+            g.nominate(pid, planned[pid])
+        else:
+            g.pass_nomination(pid)
+    assert g.phase == "defense"
+    g.kill(bots[3].id, "slayer")
+
+    spoken = []
+    monkeypatch.setattr(agents, "_talk", lambda game, p, *args, **kwargs: spoken.append(p.id) or True)
+    assert agents._defend_and_vote(g, 1000, random.Random(1), lambda *args: None)
+    assert sorted(spoken) == sorted([bots[4].id, bots[5].id])
+
+
 def test_fill_and_flag():
     g, host = table()
     ags = [p for p in g.players.values() if p.agent]
@@ -208,7 +253,7 @@ def chat_day(monkeypatch):
     g, host = table()
     g.start()
     rng = random.Random(3)
-    # 新版天亮后可直接进入逐人提名，不能只等停留在 day 的瞬间。
+    # 新版天亮后先进入自由讨论，不能只等停留在 day 的瞬间。
     while g.phase not in agents.DAY_PHASES:
         assert g.phase != "ended", "对局在到达白天前已经结束"
         clock.t += 0.5

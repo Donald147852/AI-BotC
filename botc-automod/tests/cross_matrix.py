@@ -132,6 +132,19 @@ def flag_problems() -> list[str]:
 
 def game_problems(g) -> list[str]:
     bad = list(check_game(g))
+    # 所有由 Ctx.tell 产生的说书人信息，最终都必须落到玩家笔记。
+    # 自动模式走 _start_stage，人工模式经 review/send_pending 后也必须到达同一层。
+    # 按 (玩家, 技能) 逐条计数：同一文案连续两夜都该发时，第一条历史笔记
+    # 不能替第二条漏发兜底。只在整局出现过一次，证明不了每次都应发的那次送到了。
+    expected: dict[tuple[str, str], collections.Counter] = {}
+    for rec in g.estate.get("audit", []):
+        counts = expected.setdefault((rec["pid"], rec["key"]), collections.Counter())
+        counts.update(rec["lines"])
+    for (pid, key), counts in expected.items():
+        delivered = collections.Counter(e["text"] for e in g.p(pid).log)
+        for line, count in counts.items():
+            if delivered[line] < count:
+                bad.append(f"{key} 的信息没有进入玩家笔记：{line}")
     w = g.estate.get("win")
     if w:
         # 官方：圣徒被处决 → 邪恶胜；善良的双子被处决 → 邪恶胜。两条都是「被处决即终局」。
