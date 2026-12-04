@@ -20,6 +20,52 @@ from botc_automod.editions import EDITIONS
 APP = Path(__file__).resolve().parent.parent / "src/botc_automod/static/app.js"
 
 
+@pytest.mark.parametrize("kind", ["choose", "character", "player_character"])
+def test_optional_active_tasks_render_a_pass_button(kind):
+    """三类主动任务都必须在真实渲染函数里提供放弃按钮，而不只是任务带字段。"""
+    src = APP.read_text(encoding="utf-8")
+    night_view = src[src.index("function nightView()"):src.index("// ---------- chat ----------")]
+    task = {
+        "id": "t1", "kind": kind, "title": "测试技能", "text": "选择目标。",
+        "pick": 1, "candidates": ["p2"],
+        "options": [{"id": "chef", "name": "厨师", "type": "townsfolk"}],
+        "allow_none": True,
+    }
+    script = (
+        "const source = " + repr(night_view) + ";\n"
+        "const S = { task: " + json.dumps(task) + ", game: {night: 2, label: '测试'}, me: {id: 'p1'} };\n"
+        "const ui = {picks: []}, roleSeen = new Set();\n"
+        "const esc = x => String(x), nameOf = x => x;\n"
+        "const rejoinBanner = () => '', forcedActions = () => '', nightRoleLine = () => '';\n"
+        "const nightIntro = () => '', roleCard = () => '';\n"
+        "const roleSelect = () => '角色选择', playerSelect = () => '玩家选择';\n"
+        + night_view + "\nconsole.log(nightView());"
+    )
+    result = subprocess.run(["node", "-e", script], text=True, capture_output=True)
+    assert result.returncode == 0, result.stderr
+    assert 'data-act="none">放弃 / 本夜不使用</button>' in result.stdout
+
+
+def test_optional_death_target_action_renders_a_pass_button():
+    """死亡触发的目标动作也必须能在真实渲染函数里放弃。"""
+    src = APP.read_text(encoding="utf-8")
+    card = src[src.index("function dayActionCard(a)"):src.index("function voteCard()")]
+    action = {
+        "key": "moonchild", "kind": "target", "label": "月之子", "help": "选择一名玩家。",
+        "candidates": ["p2"], "forced": True, "public": True, "allow_none": True,
+    }
+    script = (
+        "const action = " + json.dumps(action) + ";\n"
+        "const S = {me: {day_actions: [action]}, game: {mode: 'human'}};\n"
+        "const almanac = {roles: []}, ui = {}, fv = () => '', opt = () => '';\n"
+        "const esc = x => String(x), playerSelect = () => '玩家选择', roleSelect = () => '', alivePlayers = () => [];\n"
+        + card + "\nconsole.log(dayActionCard(action));"
+    )
+    result = subprocess.run(["node", "-e", script], text=True, capture_output=True)
+    assert result.returncode == 0, result.stderr
+    assert 'data-act="daypass" data-key="moonchild">放弃 / 不使用</button>' in result.stdout
+
+
 def test_day_flow_shows_all_six_steps():
     """白天页面完整展示自由讨论、提名、统一辩护、顺序投票四段进度。"""
     src = APP.read_text(encoding="utf-8")

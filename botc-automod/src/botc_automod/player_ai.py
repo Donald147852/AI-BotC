@@ -43,7 +43,8 @@ def _task_shape(task: dict) -> str:
     if kind == "character":
         return '{"character":"角色ID"}' + (' 或 {"character":null}' if task.get("allow_none") else "")
     if kind == "player_character":
-        return '{"player":"玩家ID","character":"角色ID"}'
+        return '{"player":"玩家ID","character":"角色ID"}' + (
+            ' 或 {"player":null,"character":null}' if task.get("allow_none") else "")
     if kind == "decoy":
         return '{"answer":"选项中的值"}'
     return '{"answer":true}'
@@ -64,7 +65,9 @@ def task_prompt(game: Game, p: Player, task: dict) -> tuple[str, str]:
         options = "、".join(f"{o['name']}={o['id']}" for o in task["options"])
         lines.append(f"合法角色：{options}。")
         if task.get("allow_none"):
-            lines.append('允许不选择，返回 {"character":null}。')
+            lines.append('允许不选择，返回 {"character":null}。'
+                         if task["kind"] == "character"
+                         else '允许不选择，返回 {"player":null,"character":null}。')
         if task["kind"] == "player_character":
             candidates = "、".join(f"{game.p(pid).name}={pid}" for pid in task["candidates"])
             lines.append(f"合法玩家：{candidates}。")
@@ -89,6 +92,8 @@ def day_prompt(game: Game, p: Player, action: dict) -> tuple[str, str]:
     if action["kind"] == "target":
         candidates = "、".join(f"{game.p(pid).name}={pid}" for pid in _day_candidates(game, action))
         lines.append(f"合法目标：{candidates}。")
+        if action.get("allow_none"):
+            lines.append('允许放弃，返回 {"target":null}。')
         lines.append('只返回 {"target":"玩家ID"}')
     elif action["kind"] == "guesses":
         candidates = "、".join(f"{x.name}={x.id}" for x in _players(game))
@@ -129,6 +134,8 @@ def validate_task(task: dict, data: object) -> tuple[bool, object]:
     if kind == "player_character":
         player = data.get("player")
         character = data.get("character")
+        if player is None and character is None and task.get("allow_none"):
+            return True, None
         if player not in task["candidates"]:
             return False, None
         if character not in [o["id"] for o in task["options"]]:
@@ -147,6 +154,8 @@ def validate_day(game: Game, action: dict, data: object) -> tuple[bool, dict]:
         return False, None
     if action["kind"] == "target":
         target = data.get("target")
+        if target is None and action.get("allow_none"):
+            return True, {"target": None}
         if target not in _day_candidates(game, action):
             return False, None
         return True, {"target": target}

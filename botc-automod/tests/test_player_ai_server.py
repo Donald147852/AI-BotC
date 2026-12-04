@@ -121,6 +121,58 @@ def test_valid_model_none_character_is_not_treated_as_failure(decision_env, monk
     assert task["response"] is None
 
 
+def test_valid_model_none_player_character_submits_none(decision_env, monkeypatch):
+    g, p, _, _ = night_case()
+    task = {
+        "id": "t3",
+        "kind": "player_character",
+        "key": "gambler",
+        "title": "选择玩家和角色",
+        "text": "选择一名玩家并猜测角色。",
+        "candidates": [x.id for x in g.seated()],
+        "options": [{"id": "chef", "name": "厨师", "type": "townsfolk"}],
+        "allow_none": True,
+        "done": False,
+        "response": None,
+    }
+    p.tasks = [task]
+    decision_env.setattr(server, "CHAT", FakeChat('{"player":null,"character":null}'))
+    monkeypatch.setattr(agents, "_answer", lambda *args: (_ for _ in ()).throw(AssertionError("不应回退")))
+
+    run_request(g, p, "task", task)
+
+    assert task["done"]
+    assert task["response"] is None
+    assert server.CHAT.calls == 1
+
+
+def test_valid_model_none_death_target_submits_day_action(decision_env, monkeypatch):
+    g = Game("TEST", edition_id="bmr", seed=1)
+    g.set_room("circle", seats=5)
+    players = []
+    for index, role in enumerate(("moonchild", "zombuul", "sailor", "chambermaid", "gambler")):
+        p = g.join(f"P{index}", is_host=index == 0)
+        g.claim_seat(p.id, index)
+        p.role = p.shown = role
+        p.alignment = g.edition.roles[role].team
+        players.append(p)
+    actor = players[0]
+    actor.alive = False
+    g.phase = "day"
+    g.estate["death_prompts"] = [actor.id]
+    g.estate["moonchild_active"] = {actor.id: True}
+    action = next(a for a in g.edition.day_actions(g, actor) if a["key"] == "moonchild")
+    server.games[g.code] = g
+    decision_env.setattr(server, "CHAT", FakeChat('{"target":null}'))
+    monkeypatch.setattr(agents, "_payload", lambda *args: (_ for _ in ()).throw(AssertionError("不应回退")))
+
+    run_request(g, actor, "day", action)
+
+    assert actor.id not in g.estate["death_prompts"]
+    assert not g.estate.get("moonchild_target")
+    assert server.CHAT.calls == 1
+
+
 @pytest.mark.parametrize("reply", ["", "not json", json.dumps({"picks": ["outsider"]})])
 def test_invalid_model_reply_falls_back(reply, decision_env):
     g, p, _, task = night_case()

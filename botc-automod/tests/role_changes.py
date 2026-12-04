@@ -655,7 +655,7 @@ def witch_nominate_killing_the_demon_ends_the_game_immediately():
     night_one(g)
     to_night(g)
     other = safe_victim(g, avoid=[demon])
-    night(g, {"witch": [demon.id], "fanggu": [other.id]})
+    night(g, {"witch": [demon.id], "fanggu": [other.id], "pithag": None})
     # 新版黎明先进入自由讨论；开始提名前先结束讨论。
     if g.phase == "day":
         g.advance()
@@ -680,7 +680,7 @@ def witch_nominate_killing_the_last_good_ends_the_game_immediately():
     other = by(g, "oracle")
     night_one(g)
     to_night(g)
-    night(g, {"witch": [cursed.id], "fanggu": [other.id]})
+    night(g, {"witch": [cursed.id], "fanggu": [other.id], "pithag": None})
     if g.phase == "day":
         g.advance()
     while g.asked() != cursed.id:

@@ -1122,6 +1122,7 @@ function dayActionCard(a) {
   }
   return `<div class="card stack ${a.forced ? "read" : ""}"><h3>${esc(a.label)}</h3><p class="small muted">${esc(a.help || "")}
     ${a.public ? "所有人都能看到这一项。" : "只有你能看到结果。"}</p><div class="stack">${form}</div>
+    ${a.kind === "target" && a.allow_none ? `<button data-act="daypass" data-key="${esc(a.key)}">放弃 / 不使用</button>` : ""}
     <button class="${a.forced ? "primary big" : ""}" data-act="dayact" data-key="${esc(a.key)}" data-kind="${esc(a.kind)}">${a.kind === "visit" ? "拜访" : "确认"}</button></div>`;
 }
 
@@ -1340,14 +1341,15 @@ function nightView() {
       data-act="pick" data-pid="${id}">${esc(nameOf(id))}${id === S.me.id ? "（你）" : ""}</button>`).join("")}</div>
       <p class="small muted">已选 ${chosen.length}/${t.pick}</p>
       <button class="primary big" data-act="submit" ${chosen.length === t.pick ? "" : "disabled"}>确认</button>
-      ${t.allow_none ? `<button class="big" data-act="none">谁都不选</button>` : ""}`;
+      ${t.allow_none ? `<button class="big" data-act="none">放弃 / 本夜不使用</button>` : ""}`;
   } else if (t.kind === "character") {
     body = `<p>${esc(t.text)}</p>${roleSelect(`nt-${t.id}-c`, t.options)}
       <button class="primary big" data-act="submitchar">确认</button>
-      ${t.allow_none ? `<button class="big" data-act="none">谁都不选</button>` : ""}`;
+      ${t.allow_none ? `<button class="big" data-act="none">放弃 / 本夜不使用</button>` : ""}`;
   } else if (t.kind === "player_character") {
     body = `<p>${esc(t.text)}</p><div class="stack">${playerSelect(`nt-${t.id}-p`, t.candidates)}${roleSelect(`nt-${t.id}-c`, t.options)}</div>
-      <button class="primary big" data-act="submitpc">确认</button>`;
+      <button class="primary big" data-act="submitpc">确认</button>
+      ${t.allow_none ? `<button class="big" data-act="none">放弃 / 本夜不使用</button>` : ""}`;
   } else if (t.kind === "decoy") {
     body = `<p>${esc(t.text)}</p><div class="choice">${t.options.map(o =>
       `<button data-act="decoy" data-v="${esc(o)}">${esc(o)}</button>`).join("")}</div>`;
@@ -1562,6 +1564,7 @@ app.addEventListener("click", async ev => {
         if (a?.public && !confirm(`${a.label}：所有人都能看到这一项。继续吗？`)) return;
         send({ type: "day_action", key: d.key, payload }); return;
       }
+      case "daypass": send({ type: "day_action", key: d.key, payload: { target: null } }); return;
       case "none": send({ type: "task", task: S.task.id, response: S.task.kind === "choose" ? [] : null }); return;
       case "roleseen": roleSeen.add(); render(); return;
       case "submitchar": send({ type: "task", task: S.task.id, response: document.getElementById(`nt-${S.task.id}-c`).value }); return;

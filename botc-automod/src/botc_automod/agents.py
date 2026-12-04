@@ -95,11 +95,10 @@ def _answer(game: Game, p: Player, t: dict, rng: random.Random):
     role = R.roles.get(t.get("key"))
     if kind == "choose":
         cands = list(t["candidates"])
-        if t.get("allow_none") and rng.random() < 0.15:
+        if t.get("allow_none") and (len(cands) < t["pick"] or rng.random() < 0.15):
             return []
-        # 候选里现在包含已死亡的玩家——官方《重要细节·一》：「在夜晚选择'任意玩家'，
-        # 意思就是可以选择自己或是选择已死亡的玩家。」规则上允许，但真人不会整晚去点
-        # 尸体：恶魔鞭尸等于白送一夜。所以 Agent 先挑活着的，活着的不够才退回去。
+        # 普通主动技能已经只给存活玩家；教授的复活例外仍可能带死者。
+        # Agent 优先选择活人，活人不够时才考虑教授提供的死者目标。
         alive = [c for c in cands if game.living(game.p(c))]
         if len(alive) >= t["pick"]:
             cands = alive
@@ -111,11 +110,13 @@ def _answer(game: Game, p: Player, t: dict, rng: random.Random):
             cands = [c for c in cands if c != p.id]
         return rng.sample(cands, t["pick"])
     if kind == "character":
-        return None if t.get("allow_none") and rng.random() < 0.3 else rng.choice(t["options"])["id"]
+        if t.get("allow_none") and (not t["options"] or rng.random() < 0.3):
+            return None
+        return rng.choice(t["options"])["id"]
     if kind == "player_character":
-        # 同上：麻脸巫婆把死者变成新角色、洗脑师让死者「疯狂」都是合法的废操作，
-        # Agent 不去干。
-        cands = [c for c in t["candidates"] if game.living(game.p(c))] or list(t["candidates"])
+        cands = list(t["candidates"])
+        if t.get("allow_none") and (not cands or rng.random() < 0.3):
+            return None
         return {"player": rng.choice(cands), "character": rng.choice(t["options"])["id"]}
     if kind == "decoy":
         return rng.choice(t["options"])
@@ -181,6 +182,8 @@ def _payload(game: Game, p: Player, a: dict, rng: random.Random) -> dict:
         cands = a.get("candidates") or alive
         if _evil(game, p):
             cands = [c for c in cands if not _evil(game, game.p(c))] or cands
+        if a.get("allow_none") and (not cands or rng.random() < 0.15):
+            return {"target": None}
         return {"target": rng.choice(cands)}
     if a["kind"] == "guesses":
         return {"guesses": [{"player": rng.choice(alive), "character": rng.choice(roles)} for _ in range(3)]}
