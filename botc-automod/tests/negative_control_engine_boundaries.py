@@ -215,9 +215,9 @@ MUTATIONS = [
     ),
     (
         "join 的满员守卫被拆 → 可以无限加入",
-        "        if len(self.players) >= self.edition.max_players + 1:\n"
+        "        if self._at_capacity():\n"
         "            raise GameError(\"对局已满员。\")",
-        "        if len(self.players) >= self.edition.max_players + 1 and False:\n"
+        "        if self._at_capacity() and False:\n"
         "            raise GameError(\"对局已满员。\")",
         "test_join_rejects_empty_name_started_and_full",
     ),

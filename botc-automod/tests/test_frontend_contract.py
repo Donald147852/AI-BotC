@@ -20,6 +20,94 @@ from botc_automod.editions import EDITIONS
 APP = Path(__file__).resolve().parent.parent / "src/botc_automod/static/app.js"
 
 
+def test_agent_players_are_not_shown_as_disconnected():
+    """AI 没有浏览器连接，大厅列表不能因此误报已断线。"""
+    src = APP.read_text(encoding="utf-8")
+    helper = src[src.index("function connectionStatus(p)"):src.index("// A live vote")]
+    script = helper + """
+const cases = [
+  [{agent: true, connected: false}, 'AI 玩家'],
+  [{agent: false, connected: true}, ''],
+  [{agent: false, connected: false}, '已断线'],
+];
+for (const [player, expected] of cases) {
+  const result = connectionStatus(player);
+  if (!result.includes(expected) || result.includes('已断线') && !expected.includes('已断线')) {
+    throw new Error(`状态显示错误：${JSON.stringify(player)} -> ${result}`);
+  }
+}
+"""
+    result = subprocess.run(["node", "-e", script], text=True, capture_output=True)
+    assert result.returncode == 0, result.stderr
+
+
+def test_room_and_agent_controls_respect_the_player_limit():
+    """座位、方格和 Agent 填充都按剧本人数上限提前限制。"""
+    src = APP.read_text(encoding="utf-8")
+    helper = src[src.index("function hostLobby(seated)"):src.index("// ---------- 右上角")]
+    script = (
+        "const esc = x => String(x);\n"
+        "let S = {game: {min_players: 5, max_players: 15, mode: 'auto'}, "
+        "room: {shape: 'circle', seats: 15}, layout: Array.from({length: 15}, (_, i) => ({index: i})), "
+        "players: Array.from({length: 15}, (_, i) => ({id: `p${i}`, seat: i, agent: false}))};\n"
+        "const ui = {shapeDraft: null};\n"
+        + helper + """
+let html = hostLobby(15);
+if (!html.includes('data-act="seats" data-d="1" disabled')) throw new Error('15 座位的加号未禁用');
+if (!html.includes('data-act="addagent" disabled')) throw new Error('满员后仍能加 Agent');
+if (!html.includes('填满 0 个空位')) throw new Error('Agent 空位数没有归零');
+ui.shapeDraft = 'grid';
+ui.grid = {rows: 4, cols: 5, cells: Array.from({length: 20}, (_, i) => [Math.floor(i / 5), i % 5])};
+html = hostLobby(15);
+if (!html.includes('data-act="gapply" disabled')) throw new Error('超过 15 格仍能应用');
+if (!html.includes('最多选择 15 个座位')) throw new Error('缺少超限提示');
+"""
+    )
+    result = subprocess.run(["node", "-e", script], text=True, capture_output=True)
+    assert result.returncode == 0, result.stderr
+
+
+def test_topbar_shows_public_role_counts_only_during_the_day():
+    """白天顶栏显示开局角色构成，夜晚自动隐藏。"""
+    src = APP.read_text(encoding="utf-8")
+    helper = src[src.index("function roleCountsVisible()"):src.index("function drawTimer()")]
+    script = (
+        "const esc = x => String(x), wsOpen = true, ui = {}, ICON = {gear: '⚙'};\n"
+        "const unread = () => ({total: 0}), nameOf = x => x, EDITION_ZH = {};\n"
+        "const S = {game: {phase: 'day', stage: '', label: '第1天', code: 'TEST', edition: {id: 'tb'}, "
+        "role_counts: {demon: 1, minion: 1, townsfolk: 3, outsider: 0}}, day: {}};\n"
+        + helper + """
+let html = topBar();
+for (const text of ['role-counts', '恶魔 <b>1</b>', '爪牙 <b>1</b>', '镇民 <b>3</b>', '外来者 <b>0</b>']) {
+  if (!html.includes(text)) throw new Error(`顶栏缺少：${text}`);
+}
+S.game.phase = 'night';
+if (topBar().includes('role-counts')) throw new Error('夜晚不应显示角色人数条');
+"""
+    )
+    result = subprocess.run(["node", "-e", script], text=True, capture_output=True)
+    assert result.returncode == 0, result.stderr
+    css = (APP.parent / "style.css").read_text(encoding="utf-8")
+    assert ".role-counts" in css and "body.has-role-counts .settings-fan" in css
+
+
+def test_night_town_shows_the_previous_day_summary():
+    """夜晚城镇弹窗必须能回看上一轮提名、投票和白天结果。"""
+    src = APP.read_text(encoding="utf-8")
+    helper = src[src.index("function lastDayCard()"):src.index("function townView()")]
+    script = (
+        "const esc = x => String(x), nameOf = id => ({p1: '曹斌', p2: 'Milo', p3: 'Dorian'})[id] || id;\n"
+        "const S = {game: {phase: 'night'}, last_day: {day: 1, ended_early: true, "
+        "nominations: [{nominator: 'p1', nominee: 'p2'}, {nominator: 'p3', nominee: 'p2'}], "
+        "votes: [], result: 'Dorian被立即处决！白天结束。'}};\n"
+        + helper + "\nconsole.log(lastDayCard());"
+    )
+    result = subprocess.run(["node", "-e", script], text=True, capture_output=True)
+    assert result.returncode == 0, result.stderr
+    for text in ("上一轮提名与投票", "曹斌", "Milo", "Dorian", "本轮未进入投票", "立即处决"):
+        assert text in result.stdout, result.stdout
+
+
 @pytest.mark.parametrize("kind", ["choose", "character", "player_character"])
 def test_optional_active_tasks_render_a_pass_button(kind):
     """三类主动任务都必须在真实渲染函数里提供放弃按钮，而不只是任务带字段。"""

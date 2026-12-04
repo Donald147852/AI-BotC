@@ -209,6 +209,25 @@ class Game:
         return sorted((p for p in self.players.values() if p.seat is not None),
                       key=lambda p: p.seat)
 
+    def role_counts(self) -> dict[str, int]:
+        """开局角色构成；存档里已有快照就返回快照，不随中途换角色变化。"""
+        counts = {"demon": 0, "minion": 0, "townsfolk": 0, "outsider": 0}
+        saved = self.estate.get("role_counts")
+        if saved is not None:
+            return {kind: int(saved.get(kind, 0)) for kind in counts}
+        for player in self.seated():
+            role = self.edition.roles.get(player.role)
+            if role is not None:
+                counts[role.type] += 1
+        return counts
+
+    def migrate_role_counts(self) -> bool:
+        """为升级前已经发牌的对局补一份开局角色构成。"""
+        if "role_counts" in self.estate or self.phase in ("lobby", "setup"):
+            return False
+        self.estate["role_counts"] = self.role_counts()
+        return True
+
     def alive(self) -> list[Player]:
         return [p for p in self.seated() if p.alive]
 
@@ -262,6 +281,11 @@ class Game:
         return max(0.0, self.deadline - time.time())
 
     # Lobby ---------------------------------------------------------------------
+    def _at_capacity(self) -> bool:
+        """真人对局名额已满；人类说书人不占玩家名额。"""
+        playing = sum(not self.is_storyteller(p.id) for p in self.players.values())
+        return playing >= self.edition.max_players
+
     def join(self, name: str, is_host: bool = False) -> Player:
         name = " ".join(name.split())[:24]
         if not name:
@@ -274,7 +298,7 @@ class Game:
             raise GameError("这局已经结束了。对局记录在「档案 · 已结束」里。")
         if self.phase != "lobby":
             raise GameError("对局已经开始。")
-        if len(self.players) >= self.edition.max_players + 1:
+        if self._at_capacity():
             raise GameError("对局已满员。")
         pid = secrets.token_hex(4)
         p = Player(id=pid, name=name, token=secrets.token_urlsafe(18), is_host=is_host)
@@ -355,8 +379,9 @@ class Game:
                 raise GameError("选中的格子在网格之外。")
             seats = len(cells)
         seats = int(seats)
-        if not (self.edition.min_players <= seats <= 20):
-            raise GameError(f"房间需要{self.edition.min_players}到20个座位。")
+        if not (self.edition.min_players <= seats <= self.edition.max_players):
+            raise GameError(
+                f"房间需要{self.edition.min_players}到{self.edition.max_players}个座位。")
         self.room = {"shape": shape, "seats": seats, "rows": rows, "cols": cols, "cells": cells or []}
         self.layout = seating.layout(shape, seats=seats, rows=rows, cols=cols, cells=cells)
         for p in self.players.values():
@@ -375,6 +400,8 @@ class Game:
             raise GameError("对局开始后说书人模式就固定了。")
         if mode not in ("auto", "human"):
             raise GameError("未知的说书人模式。")
+        if mode == "auto" and len(self.players) > self.edition.max_players:
+            raise GameError(f"自动模式下最多{self.edition.max_players}名玩家。")
         self.mode = mode
         if mode == "human" and self.host:
             self.host.seat = None
@@ -469,6 +496,7 @@ class Game:
         for p in self.seated():
             role = ed.roles[p.shown]
             p.note("开局", f"你是{role.name}。{role.ability}")
+        self.estate["role_counts"] = self.role_counts()
         self.announce(f"欢迎来到血染钟楼：{edition_name(ed)}。共{len(self.seated())}名玩家。")
         self.say("所有人：私下查看手机以得知你的角色。切勿向任何人展示你的屏幕。")
         self.begin_night()
@@ -1260,6 +1288,8 @@ class Game:
         self.end_day()
 
     def end_day(self, skip_block: bool = False) -> None:
+        nominations = [{"nominator": n["nominator"], "nominee": n["nominee"]}
+                       for n in self.nom_queue]
         self.current_nom = None
         self.ask_order = []
         self.ask_index = 0
@@ -1284,6 +1314,16 @@ class Game:
         self.block = None
         if self._check_win():
             return
+        result = next((e["text"] for e in reversed(self.public_log)
+                       if e["label"] == self.label()), "")
+        self.estate["last_day"] = {
+            "day": self.day,
+            "nominations": nominations,
+            "votes": [dict(record) for record in self.nom_history],
+            "executed": self.executed_today,
+            "ended_early": skip_block,
+            "result": result,
+        }
         self.begin_night()
 
     def slayer_claim(self, pid: str, target: str) -> None:
@@ -1433,6 +1473,36 @@ class Game:
             changed = True
         return changed
 
+    def migrate_last_day(self) -> bool:
+        """为升级前已经进入夜晚的对局补一份上一轮白天摘要。"""
+        if "last_day" in self.estate or self.phase != "night" or self.night <= 1 or self.day <= 0:
+            return False
+        label = f"第{self.day}天"
+        nominations = []
+        result = ""
+        for entry in self.public_log:
+            if entry["label"] != label:
+                continue
+            text = entry["text"]
+            for nominator in self.players.values():
+                prefix = f"{nominator.name}提名"
+                if text.startswith(prefix) and text.endswith("。"):
+                    nominee = self.by_name(text[len(prefix):-1])
+                    if nominee is not None:
+                        nominations.append({"nominator": nominator.id, "nominee": nominee.id})
+                    break
+            if "处决" in text:
+                result = text
+        self.estate["last_day"] = {
+            "day": self.day,
+            "nominations": nominations,
+            "votes": [dict(record) for record in self.nom_history],
+            "executed": self.executed_today,
+            "ended_early": "立即处决" in result,
+            "result": result,
+        }
+        return True
+
     def set_setting(self, key: str, value) -> None:
         if key not in DEFAULT_SETTINGS:
             raise GameError("未知设置。")
@@ -1503,7 +1573,8 @@ class Game:
                      "timer": None if remaining is None else round(remaining),
                      "paused": self.paused_left is not None,
                      "winner": self.winner, "win_reason": self.win_reason,
-                     "min_players": ed.min_players, "max_players": ed.max_players},
+                     "min_players": ed.min_players, "max_players": ed.max_players,
+                     "role_counts": self.role_counts()},
             "me": {"id": me.id, "name": me.name, "is_host": me.is_host, "seat": me.seat,
                    "prefs": me.prefs, "ready": me.ready,
                    "alive": self._public_alive(me), "ghost_vote": me.ghost_vote,
@@ -1541,6 +1612,7 @@ class Game:
                     "needed": self.votes_needed() if self.phase != "lobby" else 0,
                     "history": self.nom_history},
             "public_log": self.public_log[-60:],
+            "last_day": self.estate.get("last_day"),
             "chat": self.chat_for(pid),
         }
         rejoins = [{"id": k, "name": v["name"]} for k, v in self.estate.get("rejoins", {}).items()

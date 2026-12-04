@@ -344,40 +344,25 @@ def test_real_room_opens_and_reaches_day_one_at_player_boundaries(client, n, edi
         assert st is not None, "开局后没收到状态"
 
 
-def test_too_few_or_too_many_players_is_rejected(client):
-    """4 人和 16 人都必须被拒：官方上下限是 5/15。"""
+def test_room_size_outside_player_boundaries_is_rejected(client):
+    """4 个和 16 个座位都必须在大厅阶段被拒，不能等开局才报错。"""
     room = new_room(client, edition="tb")
     g = server.games[room["code"]]
     host = next(p for p in g.players.values() if p.is_host)
     with client.websocket_connect(f"/ws/{g.code}?token={host.token}") as ws:
         ws.receive_json()
         ws.send_json({"type": "room", "shape": "circle", "seats": 4})
-        ws.receive_json()
-        ws.send_json({"type": "seat", "seat": 0})
-        ws.receive_json()
-        for _ in range(3):
-            ws.send_json({"type": "add_agent"})
-            ws.receive_json()
-        ws.send_json({"type": "start"})
         msg = ws.receive_json()
-        assert msg["type"] == "error", f"4 人应该被拒绝：{msg}"
+        assert msg["type"] == "error" and "5到15个座位" in msg["message"], msg
 
-    # 16 人：座位数本身允许（room 不设上限），但 start 会拒
     room = new_room(client, edition="tb")
     g = server.games[room["code"]]
     host = next(p for p in g.players.values() if p.is_host)
     with client.websocket_connect(f"/ws/{g.code}?token={host.token}") as ws:
         ws.receive_json()
         ws.send_json({"type": "room", "shape": "circle", "seats": 16})
-        ws.receive_json()
-        ws.send_json({"type": "seat", "seat": 0})
-        ws.receive_json()
-        for _ in range(15):
-            ws.send_json({"type": "add_agent"})
-            ws.receive_json()
-        ws.send_json({"type": "start"})
         msg = ws.receive_json()
-        assert msg["type"] == "error", f"16 人应该被拒绝：{msg}"
+        assert msg["type"] == "error" and "5到15个座位" in msg["message"], msg
 
 
 def _started_room(client, n=5, edition="tb"):

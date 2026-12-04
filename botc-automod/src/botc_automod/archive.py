@@ -79,6 +79,8 @@ def unpickle(data: bytes) -> Game:
     if getattr(g, "schema", 1) != SCHEMA:
         raise ArchiveError("这个对局由旧版服务器保存。")
     g.migrate_legacy_settings()
+    g.migrate_last_day()
+    g.migrate_role_counts()
     return g
 
 

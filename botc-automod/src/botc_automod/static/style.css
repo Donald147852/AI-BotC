@@ -46,7 +46,14 @@ button.big { width: 100%; font-size: 1.1rem; padding: 14px; }
 
 /* 顶栏与右上角设置：夜晚任务之上仍然可用 */
 .top { position: sticky; top: 0; z-index: 20; background: var(--bg); padding: 8px 0 6px;
-  display: flex; align-items: center; gap: 8px; border-bottom: 1px solid var(--line); }
+  display: flex; flex-wrap: wrap; align-items: center; gap: 8px; border-bottom: 1px solid var(--line); }
+.role-counts { flex-basis: 100%; display: flex; justify-content: flex-end; gap: 6px; pointer-events: none; }
+.role-counts span { display: inline-flex; align-items: center; gap: 4px; padding: 3px 8px;
+  border: 1px solid var(--line); border-radius: 999px; background: rgba(32, 26, 41, .92);
+  box-shadow: 0 3px 10px rgba(0, 0, 0, .22); font-size: .74rem; white-space: nowrap; }
+.role-counts .good { color: var(--good); }
+.role-counts .evil { color: var(--evil); }
+.role-counts b { font-size: .82rem; }
 .top .phase { font-weight: 700; flex: 1; min-width: 0; }
 .top .phase small { display: block; color: var(--muted); font-weight: 400; }
 .timer { font-variant-numeric: tabular-nums; font-size: 1.5rem; font-weight: 700; min-width: 60px; text-align: right; }
@@ -61,6 +68,7 @@ button.big { width: 100%; font-size: 1.1rem; padding: 14px; }
 /* 扇形功能菜单 */
 .settings-fan { position: fixed; top: 58px; right: 12px; z-index: 31;
   width: min(300px, calc(100vw - 24px)); height: 200px; pointer-events: none; }
+body.has-role-counts .settings-fan { top: 94px; }
 .settings-fan::before { content: ""; position: absolute; inset: 0; border-radius: 50%;
   background: radial-gradient(circle at calc(100% - 36px) 160px, rgba(32, 26, 41, .98) 0 28%, rgba(32, 26, 41, .88) 29% 58%, transparent 59%); }
 .fan-item, .fan-center { position: absolute; transform: translate(-50%, -50%); pointer-events: auto;

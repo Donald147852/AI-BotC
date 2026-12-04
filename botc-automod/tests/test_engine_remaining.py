@@ -410,10 +410,10 @@ def test_setup_bluff_pool_supplements_from_outsiders():
 def test_new_name_falls_back_to_agent_n():
     """new_name：预设名用完后回退到 Agent N（agents.py:73-76）。"""
     from botc_automod.agents import NAMES as AGENT_NAMES
-    # 创建一个足够大的大厅来容纳所有预设名
+    # 房间最多 15 座；其余玩家只占名字，不必真正入座。
     n = len(AGENT_NAMES)
     g = Game("TEST", seed=1)
-    g.set_room("circle", seats=n)
+    g.set_room("circle", seats=min(n, g.edition.max_players))
     # 直接创建 Player 对象绕过 join 的人数限制
     from botc_automod.game import Player
     import secrets
@@ -421,7 +421,8 @@ def test_new_name_falls_back_to_agent_n():
         pid = secrets.token_hex(4)
         p = Player(id=pid, name=name, token=secrets.token_urlsafe(18), is_host=(i == 0))
         g.players[pid] = p
-        g.claim_seat(pid, i)
+        if i < len(g.layout):
+            g.claim_seat(pid, i)
     # 现在所有预设名都被占了
     name1 = agents.new_name(g)
     assert name1.lower().startswith("agent "), f"预设名用完后应回退到 Agent N，得到 {name1}"

@@ -245,6 +245,13 @@ def test_set_room_validates_phase_shape_and_grid():
     with pytest.raises(GameError, match="房间需要"):
         g6.set_room("grid", rows=1, cols=1, cells=[[0, 0]])
 
+    # 座位数同样不能超过剧本上限，避免摆出永远无法开局的房间。
+    with pytest.raises(GameError, match="房间需要5到15个座位"):
+        g6.set_room("circle", seats=16)
+    with pytest.raises(GameError, match="房间需要5到15个座位"):
+        g6.set_room("grid", rows=4, cols=4,
+                    cells=[[r, c] for r in range(4) for c in range(4)])
+
     # 座位数合法但把已入座的人挤出去 → 该玩家 seat 变 None
     g7 = lobby(7)
     g7.set_room("circle", seats=7)
@@ -326,16 +333,25 @@ def test_join_rejects_empty_name_started_and_full():
     with pytest.raises(GameError, match="对局已经开始"):
         g2.join("Latecomer")
 
-    # 满员的判据是「人数 ≥ 剧本上限 + 1」（说书人也算一个名额）
+    # 自动模式最多 15 名玩家，第 16 人不能加入。
     g3 = lobby(5)
     g3.set_room("circle", seats=15)
     for i in range(5, 15):
         g3.join(NAMES[i])
     assert len(g3.players) == 15
-    g3.join("OneMore")            # 16 = max_players + 1 → 仍可进
-    assert len(g3.players) == 16
     with pytest.raises(GameError, match="对局已满员"):
         g3.join("OneTooMany")
+
+    # 人类说书人不占玩家名额，因此可以是「房主 + 15 名玩家」。
+    g4 = lobby(5, mode="human")
+    g4.set_room("circle", seats=15)
+    for i in range(5, 15):
+        g4.join(NAMES[i])
+    assert len(g4.players) == 16
+    with pytest.raises(GameError, match="对局已满员"):
+        g4.join("OneTooMany")
+    with pytest.raises(GameError, match="自动模式下最多15名玩家"):
+        g4.set_mode("auto")
 
 
 def test_add_agent_validates_phase_and_seat():
@@ -354,6 +370,16 @@ def test_add_agent_validates_phase_and_seat():
     assert free == 5, "前 5 个座位被占，空座位从 5 开始"
     agent = g2.add_agent(seat=free)
     assert agent.agent and agent.seat == free
+
+
+def test_agent_fill_stops_at_the_edition_player_limit():
+    """Agent 填充不能绕过剧本的 15 人上限。"""
+    g = lobby(5)
+    g.set_room("circle", seats=15)
+    assert g.fill_with_agents() == 10
+    assert len(g.seated()) == 15
+    with pytest.raises(GameError, match="没有空座位"):
+        g.add_agent()
 
 
 def test_set_mode_validates_phase_and_name():

@@ -516,6 +516,7 @@ function scrollChatToBottom() {
 
 // ---------- render ----------
 function render() {
+  document.body.classList.remove("has-role-counts");
   // 聊天输入框特殊处理：新消息到达时仍然重绘消息列表并自动滚动，
   // 但保留草稿、焦点和光标位置，不能因为正在打字就让聊天停在上一条。
   const a = document.activeElement;
@@ -535,6 +536,7 @@ function render() {
   }
   if (!S) { app.innerHTML = `<div class="card">正在连接…</div>`; return; }
   const g = S.game;
+  document.body.classList.toggle("has-role-counts", ["day", "nominations", "defense", "vote"].includes(g.phase));
   const overlay = (g.phase === "night" && !S.me.storyteller);
   let html = topBar() + (overlay ? "" : rejoinBanner());
   if (g.phase === "lobby") html += lobbyView();
@@ -568,8 +570,13 @@ function render() {
 document.addEventListener("focusout", () => setTimeout(() => ui.pendingRender && render(), 0));
 
 
+function roleCountsVisible() {
+  return !!S && ["day", "nominations", "defense", "vote"].includes(S.game.phase);
+}
+
 function topBar() {
   const g = S.game;
+  const counts = g.role_counts || {};
   let sub = "";
   if (g.phase === "night") sub = "夜晚行动";
   else if (g.phase === "day") sub = "白天自由讨论";
@@ -579,12 +586,15 @@ function topBar() {
   else if (g.phase === "lobby") sub = `${EDITION_ZH[g.edition.id] || g.edition.name} 大厅`;
   else if (g.phase === "setup") sub = "说书人正在准备";
   if (g.phase === "night" && g.stage.startsWith("review")) sub = "说书人正在结算夜晚";
+  const countBar = roleCountsVisible() ? `<div class="role-counts" aria-label="开局角色人数">
+    <span class="evil">恶魔 <b>${counts.demon || 0}</b></span><span class="evil">爪牙 <b>${counts.minion || 0}</b></span>
+    <span class="good">镇民 <b>${counts.townsfolk || 0}</b></span><span class="good">外来者 <b>${counts.outsider || 0}</b></span></div>` : "";
   return `<div class="top"><div class="phase">${esc(g.label)} <span class="code">${esc(g.code)}</span>
     <small>${esc(sub)}${wsOpen ? "" : ' <span class="conn">已断线</span>'}</small></div>
     <div id="timer" class="timer"></div>
     <button id="settings-button" class="settings-button" data-act="settings" aria-label="打开设置菜单"
       aria-expanded="${ui.settingsOpen ? "true" : "false"}" aria-controls="settings-fan">${ICON.gear}<span>设置</span>${
-      unread().total ? '<span class="badge"></span>' : ""}</button></div>`;
+      unread().total ? '<span class="badge"></span>' : ""}</button>${countBar}</div>`;
 }
 function drawTimer() {
   const el = document.getElementById("timer");
@@ -700,6 +710,12 @@ function rejoinBanner() {
 }
 
 // ---------- lobby ----------
+function connectionStatus(p) {
+  // AI 玩家由服务器直接驱动，不需要浏览器连接，不能显示成已断线。
+  if (p.agent) return '<span class="muted small">AI 玩家</span>';
+  return p.connected ? "" : '<span class="conn">已断线</span>';
+}
+
 // A live vote on the Town map and in the Grimoire (host option show_votes).
 const voteMark = yes => `<span class="vmark" title="${yes ? "投票要求处决" : "弃权（不处决）"}">${yes ? "💀" : "➖"}</span>`;
 function seatMap(opts = {}) {
@@ -791,7 +807,7 @@ function lobbyView() {
     <p class="small ${me.ready ? "" : "muted"}">${me.ready ? "✓ 已保存。" : "点你的选择即可保存。"}</p></div>`;
   html += `<div class="card"><h3>玩家（${S.players.length}）</h3><ul class="log">${S.players.map(p => `<li class="row">
     <span class="grow">${esc(p.name)}${p.is_host ? (g.mode === "human" ? " ★ 说书人" : " ★ 主持") : ""} ${p.seat != null ? `<span class="muted small">座位 ${p.seat + 1}</span>` : p.is_host && g.mode === "human" ? "" : '<span class="muted small">未入座</span>'}
-    ${p.ready ? "✓" : ""} ${p.connected ? "" : '<span class="conn">已断线</span>'}</span>
+    ${p.ready ? "✓" : ""} ${connectionStatus(p)}</span>
     ${me.is_host && !p.is_host ? `<button class="danger" data-act="kick" data-pid="${p.id}">移出</button>` : ""}</li>`).join("")}</ul></div>`;
   if (me.is_host) html += hostLobby(seated);
   else html += `<p class="muted">等主持人开始对局。</p>`;
@@ -892,9 +908,9 @@ function hostLobby(seated) {
   let html = `<div class="card stack"><h3>房间（主持）</h3>
     <div class="seg">${shapes.map(([v, l]) => `<button class="${r.shape === v ? "sel" : ""}" data-act="shape" data-v="${v}">${l}</button>`).join("")}</div>`;
   if (r.shape !== "grid") {
-    html += `<div class="row"><span>座位数</span><button data-act="seats" data-d="-1">−</button>
-      <b>${r.seats}</b><button data-act="seats" data-d="1">+</button>
-      <span class="muted small">设成实际椅子的数量。</span></div>`;
+    html += `<div class="row"><span>座位数</span><button data-act="seats" data-d="-1" ${r.seats <= g.min_players ? "disabled" : ""}>−</button>
+      <b>${r.seats}</b><button data-act="seats" data-d="1" ${r.seats >= g.max_players ? "disabled" : ""}>+</button>
+      <span class="muted small">${g.min_players}–${g.max_players} 个座位，对应实际玩家数。</span></div>`;
   } else {
     if (!ui.grid) ui.grid = { rows: r.rows || 4, cols: r.cols || 5, cells: (r.cells || []).map(c => [...c]) };
     const G = ui.grid;
@@ -911,9 +927,12 @@ function hostLobby(seated) {
       <p class="small muted">按顺时针方向点出是座位的格子，再点一次取消。</p>
       <div class="grid" style="grid-template-columns:repeat(${G.cols},1fr)">${cells}</div>
       <div class="row"><button data-act="gclear">清空</button>
-      <button class="primary" data-act="gapply" ${G.cells.length < g.min_players ? "disabled" : ""}>用这 ${G.cells.length} 个座位</button></div>`;
+      <button class="primary" data-act="gapply" ${G.cells.length < g.min_players || G.cells.length > g.max_players ? "disabled" : ""}>用这 ${G.cells.length} 个座位</button></div>
+      ${G.cells.length > g.max_players ? `<p class="small muted">最多选择 ${g.max_players} 个座位，请取消多余格子。</p>` : ""}`;
   }
-  const ags = S.players.filter(p => p.agent), empty = S.layout.length - seated;
+  const ags = S.players.filter(p => p.agent);
+  const playing = S.players.length - (g.mode === "human" ? 1 : 0);
+  const empty = Math.max(0, Math.min(S.layout.length - seated, g.max_players - playing));
   html += `</div><div class="card stack"><h3>Agent</h3>
     <p class="small muted">Agent 是补位的电脑玩家：用来玩更大的局、填满人少的一桌，
       或者一个人试跑。它们会做夜晚行动、提名、投票和聊天。</p>
@@ -1032,6 +1051,25 @@ function meView() {
   return html;
 }
 
+function lastDayCard() {
+  const last = S.last_day;
+  if (!last || S.game.phase !== "night") return "";
+  const nominations = last.nominations.length
+    ? `<ul class="log">${last.nominations.map(n =>
+        `<li>${esc(nameOf(n.nominator))} → <b>${esc(nameOf(n.nominee))}</b></li>`).join("")}</ul>`
+    : "<p>无人提名。</p>";
+  const votes = last.votes.length
+    ? `<ul class="log">${last.votes.map(h =>
+        `<li>${esc(nameOf(h.nominator))} → ${esc(nameOf(h.nominee))}：<b>${h.votes}</b> 票
+         <span class="small muted">赞成：${h.yes.map(nameOf).map(esc).join("、") || "无人"}</span></li>`).join("")}</ul>`
+    : "<p>本轮未进入投票。</p>";
+  return `<div class="card stack"><h3>上一轮提名与投票</h3>
+    <p class="small muted">第${last.day}天 · 夜晚可随时查看</p>
+    <h4>提名</h4>${nominations}<h4>投票</h4>${votes}
+    ${last.result ? `<p><b>白天结果：</b>${esc(last.result)}</p>` : ""}
+    ${last.ended_early && !last.votes.length ? '<p class="small muted">角色能力提前结束了白天，因此没有进行投票。</p>' : ""}</div>`;
+}
+
 function townView() {
   const g = S.game, d = S.day, me = S.me;
   let html = `<div class="card">${seatMap({ act: "player" })}
@@ -1056,6 +1094,7 @@ function townView() {
   if (d.history.length) html += `<div class="card"><h3>今天的投票</h3><ul class="log">${d.history.map(h =>
     `<li>${esc(nameOf(h.nominator))} → ${esc(nameOf(h.nominee))}：<b>${h.votes}</b>
      <span class="small muted">${h.yes.map(nameOf).map(esc).join("、")}</span></li>`).join("")}</ul></div>`;
+  html += lastDayCard();
   return html;
 }
 
