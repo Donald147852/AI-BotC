@@ -60,7 +60,7 @@ class Dreamer(Char):
 
     def task(self, R, game, p, first):
         return choose(self.id, self.name, "选择一名玩家（不能是自己）：你会得知一个善良角色和一个邪恶角色，"
-                      "该玩家是其中一个角色。", 1, others(game, p, alive=False))
+                      "该玩家是其中一个角色。", 1, others(game, p))
 
     def resolve(self, R, ctx, p, ans):
         if not ans:
@@ -322,7 +322,7 @@ class Seamstress(Char):
         if R.used(game, p, self.id):
             return None
         return choose(self.id, self.name, "整局游戏限一次：选择除你以外的两名玩家。你会得知他们是否为同一阵营。"
-                      "或选择无人来等待。", 2, others(game, p, alive=False),
+                      "或选择无人来等待。", 2, others(game, p),
                       allow_none=True)
 
     def resolve(self, R, ctx, p, ans):
@@ -505,7 +505,8 @@ class Barber(Char):
             game.estate["haircut"] = True
 
     def _task(self, R, game, demon):
-        cands = [x.id for x in game.seated() if x is demon or R.type_of(x.role) != "demon"]
+        cands = [x.id for x in game.seated()
+                 if (x is demon or R.type_of(x.role) != "demon") and game.living(x)]
         return {**choose(self.id, "理发师已死亡", "你可以选择2名玩家（不能选择其他恶魔）交换角色。或选择无人。",
                          2, cands, allow_none=True), "delegated": True}
 
@@ -542,12 +543,15 @@ class Klutz(Char):
 
     def death_prompt(self, R, game, p):
         return {"key": "klutz", "label": "你已死亡：选择一名玩家（呆瓜）", "kind": "target",
-                "public": True, "forced": True, "candidates": everyone(game, alive=True),
-                "help": "公开选择一名存活玩家。如果他是邪恶的，你的阵营落败。"}
+                "public": True, "forced": True, "allow_none": True, "candidates": everyone(game, alive=True),
+                "help": "公开选择一名存活玩家。如果他是邪恶的，你的阵营落败。或放弃。"}
 
     def do_action(self, R, game, p, payload):
-        t = game.p(payload["target"])
         game.estate["death_prompts"].remove(p.id)
+        if payload.get("target") is None:
+            game.announce(f"{p.name}作为呆瓜放弃了选择。")
+            return
+        t = game.p(payload["target"])
         game.announce(f"{p.name}作为呆瓜选择了{t.name}。")
         if R.works(game, p, self.id) and R.alignment(t) == "evil":
             winner = "good" if R.alignment(p) == "evil" else "evil"
@@ -644,7 +648,7 @@ class Witch(Char):
         if len(R.living(game)) <= 3:
             return None
         return choose(self.id, self.name, "选择一名玩家：如果他明天白天发起提名，他死亡。", 1,
-                      everyone(game))
+                      everyone(game, alive=True))
 
     def resolve(self, R, ctx, p, ans):
         if not ans:
@@ -671,7 +675,7 @@ class Cerenovus(Char):
 
     def task(self, R, game, p, first):
         return choose_player_character(self.id, self.name, "选择一名玩家和一个善良角色：他明天白天和夜晚会"
-                                       "“疯狂”地认为自己是这个角色。", everyone(game),
+                                       "“疯狂”地认为自己是这个角色。", everyone(game, alive=True),
                                        [r for r in R.roles.values() if r.team == "good"])
 
     def resolve(self, R, ctx, p, ans):
@@ -700,7 +704,7 @@ class PitHag(Char):
 
     def task(self, R, game, p, first):
         return choose_player_character(self.id, self.name, "选择一名玩家和一个角色：他会变成该角色"
-                                       "（如果该角色不在场）。", everyone(game),
+                                       "（如果该角色不在场）。", everyone(game, alive=True),
                                        [r for r in R.roles.values() if R.chars[r.id].available(game)])
 
     def resolve(self, R, ctx, p, ans):

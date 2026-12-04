@@ -344,7 +344,7 @@ def check_game(g: Game) -> list[str]:
                     want.add(ab)
                 if ab == "juggler" and x["id"] in info["juggler"] and ends_alive:
                     want.add(ab)
-                if ab == "ravenkeeper" and x["id"] in deaths:
+                if ab == "ravenkeeper" and x["id"] in deaths and ans.get(ab):
                     want.add(ab)
                 if ab == "sage" and x["id"] in info["demon_kills"]:
                     want.add(ab)

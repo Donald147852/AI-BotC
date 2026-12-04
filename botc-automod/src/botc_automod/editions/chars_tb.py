@@ -127,7 +127,7 @@ class FortuneTeller(Char):
     tip = "总有一名善良玩家对你显示“是”：干扰项。"
 
     def task(self, R, game, p, first):
-        return choose(self.id, self.name, "选择2名玩家。你得知其中是否有恶魔。", 2, everyone(game))
+        return choose(self.id, self.name, "选择2名玩家。你得知其中是否有恶魔。", 2, everyone(game, alive=True))
 
     def resolve(self, R, ctx, p, ans):
         if not ans or not p.alive:
@@ -167,7 +167,7 @@ class Monk(Char):
     tip = "保护你认为恶魔想杀的玩家。"
 
     def task(self, R, game, p, first):
-        return choose(self.id, self.name, "选择一名玩家，保护其免受恶魔袭击。", 1, others(game, p, alive=False))
+        return choose(self.id, self.name, "选择一名玩家，保护其免受恶魔袭击。", 1, others(game, p))
 
     def resolve(self, R, ctx, p, ans):
         if not ans:
@@ -187,9 +187,11 @@ class Ravenkeeper(Char):
         if game.phase == "night" and ctx is not None and ctx.stage == "A" and R.holds(p, self.id):
             ctx.out[p.id].append(choose(self.id, self.name,
                                         "你今晚死亡。选择一名玩家：你得知其角色。",
-                                        1, everyone(game)))
+                                        1, everyone(game, alive=True)))
 
     def resolve_b(self, R, ctx, p, ans):
+        if not ans:
+            return
         g = ctx.game
         t = g.p(ans[0])
         R.chose(g, p, [t])
@@ -278,7 +280,7 @@ class Butler(Char):
 
     def task(self, R, game, p, first):
         return choose(self.id, self.name,
-                      "选择你的主人。明天只能在他举手后投票；违规举手仍会计票。", 1, others(game, p, alive=False))
+                      "选择你的主人。明天只能在他举手后投票；违规举手仍会计票。", 1, others(game, p))
 
     def resolve(self, R, ctx, p, ans):
         if not ans:
@@ -323,7 +325,7 @@ class Poisoner(Char):
     tip = "给可能暴露你团队的信息位下毒。"
 
     def task(self, R, game, p, first):
-        return choose(self.id, self.name, "选择一名玩家下毒。", 1, everyone(game))
+        return choose(self.id, self.name, "选择一名玩家下毒。", 1, everyone(game, alive=True))
 
     def resolve(self, R, ctx, p, ans):
         if ans:

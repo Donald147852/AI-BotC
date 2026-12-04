@@ -268,6 +268,19 @@ def test_evil_agent_never_targets_its_team():
         assert R.alignment(pick) == "good"
 
 
+def test_optional_tasks_pass_when_there_are_not_enough_candidates():
+    g, p = table()
+    p.role = p.shown = "chef"
+    choose_task = {"kind": "choose", "candidates": [], "pick": 1, "allow_none": True}
+    pc_task = {"kind": "player_character", "candidates": [], "options": [], "allow_none": True}
+    assert agents._answer(g, p, choose_task, random.Random(0)) == []
+    assert agents._answer(g, p, pc_task, random.Random(0)) is None
+    character_task = {"kind": "character", "options": [], "allow_none": True}
+    assert agents._answer(g, p, character_task, random.Random(2)) is None
+    day_action = {"kind": "target", "candidates": [], "allow_none": True}
+    assert agents._payload(g, p, day_action, random.Random(1)) == {"target": None}
+
+
 class Clock:
     def __init__(self, t):
         self.t = t
@@ -279,6 +292,8 @@ class Clock:
 def answer_human_night(g, rng):
     """模拟真人完成自己的夜晚任务；夜晚不再超时随机代答。"""
     if g.phase != "night":
+        if g.phase == "day":
+            g.open_nominations()
         return
     for p in g.seated():
         if p.agent:
@@ -287,11 +302,11 @@ def answer_human_night(g, rng):
             if t["done"]:
                 continue
             if t["kind"] == "choose":
-                response = rng.sample(t["candidates"], t["pick"])
+                response = [] if t.get("allow_none") and len(t["candidates"]) < t["pick"] else rng.sample(t["candidates"], t["pick"])
             elif t["kind"] == "character":
-                response = rng.choice(t["options"])["id"]
+                response = None if t.get("allow_none") and not t["options"] else rng.choice(t["options"])["id"]
             elif t["kind"] == "player_character":
-                response = {"player": rng.choice(t["candidates"]),
+                response = None if t.get("allow_none") and not t["candidates"] else {"player": rng.choice(t["candidates"]),
                             "character": rng.choice(t["options"])["id"]}
             elif t["kind"] == "decoy":
                 response = rng.choice(t["options"])

@@ -71,22 +71,22 @@ def load_wiki(name: str) -> dict:
 # ---------------------------------------------------------------------------
 
 def choose(key: str, title: str, text: str, pick: int, candidates: list[str],
-           allow_none: bool = False) -> dict:
+           allow_none: bool = True) -> dict:
     return {"kind": "choose", "key": key, "title": title, "text": text, "pick": pick,
             "candidates": candidates, "allow_none": allow_none}
 
 
 def choose_character(key: str, title: str, text: str, options: list[Role],
-                     allow_none: bool = False) -> dict:
+                     allow_none: bool = True) -> dict:
     return {"kind": "character", "key": key, "title": title, "text": text,
             "options": [{"id": r.id, "name": r.name, "type": r.type} for r in options],
             "allow_none": allow_none}
 
 
 def choose_player_character(key: str, title: str, text: str, candidates: list[str],
-                            options: list[Role]) -> dict:
+                            options: list[Role], allow_none: bool = True) -> dict:
     return {"kind": "player_character", "key": key, "title": title, "text": text,
-            "candidates": candidates,
+            "candidates": candidates, "allow_none": allow_none,
             "options": [{"id": r.id, "name": r.name, "type": r.type} for r in options]}
 
 
@@ -1255,16 +1255,9 @@ class ScriptEdition(Edition):
 # others 默认只选存活玩家，everyone 默认谁都能选；这个不一致是故意的，别顺手改齐。
 #
 # 官方《重要细节·一·规则特例》：「没错，在夜晚选择'任意玩家'，意思就是可以选择自己
-# 或是选择已死亡的玩家。」小恶魔的运作方式说得更直白：「如果小恶魔选择在夜晚攻击一名
-# 已死亡的玩家，允许他这么做。当一个角色能力描述中提及'选择一名玩家'，意味着任何玩家
-# ——无论存活或是死亡——都能被选择。」
-#
-# 所以默认（alive=False）是「谁都能选」：官方写「指向任意一名玩家」的角色都走这条路
-# ——投毒者、小恶魔、驱魔人、旅店老板、教父、刺客、僵怖、普卡、沙巴洛斯、珀、女巫、
-# 洗脑师、麻脸巫婆、方古、亡骨魔、诺-达鲺，以及僧侣、管家（管家的主人可以已经死了，
-# 官方管家词条明写「如果管家选择了一名已死亡玩家作为主人，这种情况仍然适用」）。
-# 选个死者不会有事发生——R.die 第一行就是 `if not t.alive: return False`，状态类能力
-# （中毒、被诅咒、被保护）落在死者身上也无害。
+# 或是选择已死亡的玩家。」所以 everyone 的默认值保留官方语义，供真正需要死者目标的
+# 能力使用（目前只有教授复活）。普通主动技能在角色任务里显式传 alive=True，避免
+# 真人误选已经出局的玩家；这不改变规则引擎，只收窄玩家界面里的候选名单。
 #
 # 只有官方白纸黑字要求「存活」的才传 alive=True：
 #   侍女    「侍女必须选择存活的玩家，如果侍女玩家选择了死亡玩家，那你应该摇头」

@@ -118,7 +118,7 @@ class Exorcist(Char):
         last = game.estate.get("exorcist_last", {}).get(p.id)
         return choose(self.id, self.name, "选择一名玩家（不能是上一夜选的那名）。如果他是恶魔，他今晚无法行动。",
                       1,
-                      [x for x in everyone(game) if x != last])
+                      [x for x in everyone(game, alive=True) if x != last])
 
     def resolve(self, R, ctx, p, ans):
         g = ctx.game
@@ -139,7 +139,7 @@ class Innkeeper(Char):
 
     def task(self, R, game, p, first):
         return choose(self.id, self.name, "选择2名玩家：他们今晚不会死亡，但其中一人会醉酒到黄昏。",
-                      2, everyone(game))
+                      2, everyone(game, alive=True))
 
     def resolve(self, R, ctx, p, ans):
         if not ans:
@@ -163,7 +163,7 @@ class Gambler(Char):
 
     def task(self, R, game, p, first):
         return choose_player_character(self.id, self.name, "选择一名玩家并猜测他的角色。猜错你就会死亡。",
-                                       everyone(game), list(R.roles.values()))
+                                       everyone(game, alive=True), list(R.roles.values()))
 
     def resolve(self, R, ctx, p, ans):
         if not ans:
@@ -253,9 +253,31 @@ class Courtier(Char):
 class Professor(Char):
     id, name, type, style, other_nights = "professor", "教授", "townsfolk", "think", True
     tip = "整局一次：复活一名已死亡的镇民。"
+    _early_lethal = {"gambler", "zombuul", "pukka", "shabaloth", "po", "assassin", "godfather"}
+
+    def _death_possible(self, R, game, first):
+        """已有死者，或教授之前仍有角色可能造成死亡时，才唤醒教授。"""
+        if any(not p.alive for p in game.seated()):
+            return True
+        order = R.first_order if first else R.other_order
+        for cid in order[:order.index(self.id)]:
+            if cid not in self._early_lethal:
+                continue
+            c = R.chars[cid]
+            for actor in R.acting(game, cid):
+                if not R.works(game, actor, cid):
+                    continue
+                if cid == "pukka":
+                    victim = game.estate.get("pukka_victims", {}).get(actor.id) or game.estate.get("pukka_victim")
+                    if not victim or not game.p(victim).alive:
+                        continue
+                task = c.task(R, game, actor, first)
+                if task and (task["kind"] != "choose" or task["candidates"]):
+                    return True
+        return False
 
     def task(self, R, game, p, first):
-        if R.used(game, p, self.id):
+        if R.used(game, p, self.id) or not self._death_possible(R, game, first):
             return None
         # 阶段 A 的选择在夜间结算前一次收齐，但教授排在恶魔之后。候选必须包含
         # 开场时还活着、可能被更早角色当晚杀死的玩家；到教授行动时再检查死亡状态。
@@ -334,15 +356,17 @@ class Moonchild(Char):
 
     def death_prompt(self, R, game, p):
         return {"key": "moonchild", "label": "你已死亡：选择一名玩家（月之子）", "kind": "target",
-                "public": True, "forced": True, "candidates": everyone(game, alive=True),
-                "help": "公开选择一名存活玩家。今晚，如果他是善良的，他会死亡。"}
+                "public": True, "forced": True, "allow_none": True, "candidates": everyone(game, alive=True),
+                "help": "公开选择一名存活玩家。今晚，如果他是善良的，他会死亡。或放弃。"}
 
     def do_action(self, R, game, p, payload):
-        t = game.p(payload["target"])
         game.estate["death_prompts"].remove(p.id)
+        active = game.estate.setdefault("moonchild_active", {}).pop(p.id, None)
+        if payload.get("target") is None:
+            game.announce(f"{p.name}作为月之子放弃了选择。")
+            return
+        t = game.p(payload["target"])
         game.announce(f"{p.name}作为月之子选择了{t.name}。")
-        active = game.estate.setdefault("moonchild_active", {}).get(p.id)
-        game.estate["moonchild_active"].pop(p.id, None)
         if active is None:
             active = R.works(game, p, self.id)
         active = active and R.holds(p, self.id)
@@ -377,7 +401,7 @@ class Godfather(Char):
         if first or not game.estate.get("outsider_died_today"):
             return None
         return choose(self.id, self.name, "今天有一名外来者死亡。选择一名玩家：他死亡。", 1,
-                      everyone(game))
+                      everyone(game, alive=True))
 
     def resolve(self, R, ctx, p, ans):
         g = ctx.game
@@ -432,7 +456,7 @@ class Assassin(Char):
         if R.used(game, p, self.id):
             return None
         return choose(self.id, self.name, "整局游戏限一次：选择一名玩家。他死亡，即使他本不会死。"
-                      "或选择无人来等待。", 1, everyone(game), allow_none=True)
+                      "或选择无人来等待。", 1, everyone(game, alive=True), allow_none=True)
 
     def resolve(self, R, ctx, p, ans):
         if not ans:

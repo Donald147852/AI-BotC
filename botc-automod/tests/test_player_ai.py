@@ -73,6 +73,7 @@ PLAYER_CHARACTER_TASK = {
     "kind": "player_character",
     "candidates": ["p2"],
     "options": [{"id": "chef", "name": "厨师", "type": "townsfolk"}],
+    "allow_none": True,
 }
 DECOY_TASK = {"kind": "decoy", "options": ["是", "否"]}
 BOOLEAN_TASK = {"kind": "boolean"}
@@ -88,6 +89,9 @@ BOOLEAN_TASK = {"kind": "boolean"}
     (CHARACTER_TASK, {"character": "not-a-role"}, (False, None)),
     (PLAYER_CHARACTER_TASK, {"player": "p2", "character": "chef"},
      (True, {"player": "p2", "character": "chef"})),
+    (PLAYER_CHARACTER_TASK, {"player": None, "character": None}, (True, None)),
+    (PLAYER_CHARACTER_TASK, {"player": None, "character": "chef"}, (False, None)),
+    (PLAYER_CHARACTER_TASK, {"player": "p2", "character": None}, (False, None)),
     (PLAYER_CHARACTER_TASK, {"player": "outsider", "character": "chef"}, (False, None)),
     (PLAYER_CHARACTER_TASK, {"player": "p2", "character": "not-a-role"}, (False, None)),
     (DECOY_TASK, {"answer": "是"}, (True, "是")),
@@ -104,6 +108,18 @@ def test_validate_task_allows_none_only_when_the_task_does():
     assert player_ai.validate_task(task, {"picks": []}) == (True, [])
     task = dict(CHARACTER_TASK, allow_none=False)
     assert player_ai.validate_task(task, {"character": None}) == (False, None)
+    task = dict(PLAYER_CHARACTER_TASK, allow_none=False)
+    assert player_ai.validate_task(task, {"player": None, "character": None}) == (False, None)
+
+
+def test_player_character_prompt_describes_the_none_shape(table):
+    g, asker, target, _ = table
+    task = dict(PLAYER_CHARACTER_TASK, candidates=[target.id], allow_none=True)
+
+    _, user = player_ai.task_prompt(g, asker, task)
+
+    assert '{"player":null,"character":null}' in user
+    assert "允许不选择" in user
 
 
 def test_validate_task_rejects_wrong_pick_count_and_non_objects():
@@ -116,6 +132,18 @@ def test_parse_choice_accepts_json_and_rejects_other_shapes():
     assert player_ai.parse_choice('```json\n{"picks":["p2"]}\n```') == {"picks": ["p2"]}
     assert player_ai.parse_choice("not json") is None
     assert player_ai.parse_choice("[1, 2]") is None
+
+
+def test_optional_day_target_prompt_and_validation_allow_none(table):
+    g, asker, _, other = table
+    g.phase = "day"
+    action = {"kind": "target", "key": "moonchild", "candidates": [other.id], "allow_none": True}
+
+    _, user = player_ai.day_prompt(g, asker, action)
+
+    assert '{"target":null}' in user
+    assert player_ai.validate_day(g, action, {"target": None}) == (True, {"target": None})
+    assert player_ai.validate_day(g, dict(action, allow_none=False), {"target": None})[0] is False
 
 
 def test_validate_day_accepts_legal_target_and_three_guesses(table):

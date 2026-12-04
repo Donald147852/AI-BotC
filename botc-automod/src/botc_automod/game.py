@@ -518,11 +518,11 @@ class Game:
     @staticmethod
     def _fits(t: dict) -> bool:
         """Shrink a choice when too few players remain; drop it when none do."""
-        if t["kind"] == "choose" and len(t["candidates"]) < t["pick"]:
+        if t["kind"] == "choose" and len(t["candidates"]) < t["pick"] and not t.get("allow_none"):
             if not t["candidates"]:
-                return bool(t.get("allow_none"))
+                return False
             t["pick"] = len(t["candidates"])
-        if t["kind"] == "player_character" and not t["candidates"]:
+        if t["kind"] == "player_character" and not t["candidates"] and not t.get("allow_none"):
             return False
         return True
 
@@ -550,10 +550,13 @@ class Game:
             else:
                 raise GameError("请选择一名角色。")
         elif task["kind"] == "player_character":
-            if not isinstance(response, dict) or response.get("player") not in task["candidates"] \
+            if response is None and task.get("allow_none"):
+                task["response"] = None
+            elif not isinstance(response, dict) or response.get("player") not in task["candidates"] \
                     or response.get("character") not in [o["id"] for o in task["options"]]:
                 raise GameError("请选择一名玩家和一名角色。")
-            task["response"] = {"player": response["player"], "character": response["character"]}
+            else:
+                task["response"] = {"player": response["player"], "character": response["character"]}
         elif task["kind"] == "decoy":
             if response not in task["options"]:
                 raise GameError("请点选一个答案。")
@@ -617,8 +620,9 @@ class Game:
             t["response"] = None if t.get("allow_none") else rng.choice(t["options"])["id"]
             text = t["response"] or "无人"
         elif kind == "player_character":
-            t["response"] = {"player": rng.choice(t["candidates"]), "character": rng.choice(t["options"])["id"]}
-            text = self.p(t["response"]["player"]).name
+            t["response"] = None if t.get("allow_none") else {
+                "player": rng.choice(t["candidates"]), "character": rng.choice(t["options"])["id"]}
+            text = self.p(t["response"]["player"]).name if t["response"] else "无人"
         else:
             return
         p.note(self.label(), f"时间到，已为你随机选择：{text}。")
@@ -1294,7 +1298,7 @@ class Game:
         self._need_seat(p)
         payload = payload or {}
         for k in ("target", "player"):
-            if k in payload:
+            if k in payload and payload[k] is not None:
                 self._need_seat(self.p(payload[k]))
         actions = {a["key"]: a for a in self.edition.day_actions(self, p)}
         action = actions.get(key)
@@ -1302,7 +1306,8 @@ class Game:
             raise GameError("现在不能这么做。")
         if not action.get("forced") and self.phase not in ("day", "nominations", "defense", "vote"):
             raise GameError("白天技能只能在白天、提名、辩护或投票阶段使用。")
-        if "candidates" in action and payload.get("target") not in action["candidates"]:
+        if "candidates" in action and payload.get("target") not in action["candidates"] \
+                and not (payload.get("target") is None and action.get("allow_none")):
             raise GameError("你不能选择那名玩家。")
         self.edition.do_day_action(self, p, key, payload)
         if self.phase not in ("ended", "lobby"):

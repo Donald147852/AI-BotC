@@ -55,14 +55,14 @@ def answer(g, rng, picks=None):
                 continue
             k = t["kind"]
             want = picks.get(t["key"])
-            if want is not None:
+            if t["key"] in picks:
                 r = want
             elif k == "choose":
-                r = [] if t.get("allow_none") and rng.random() < 0.4 else rng.sample(t["candidates"], t["pick"])
+                r = [] if t.get("allow_none") and (len(t["candidates"]) < t["pick"] or rng.random() < 0.4) else rng.sample(t["candidates"], t["pick"])
             elif k == "character":
-                r = None if t.get("allow_none") and rng.random() < 0.4 else rng.choice(t["options"])["id"]
+                r = None if t.get("allow_none") and (not t["options"] or rng.random() < 0.4) else rng.choice(t["options"])["id"]
             elif k == "player_character":
-                r = {"player": rng.choice(t["candidates"]), "character": rng.choice(t["options"])["id"]}
+                r = None if t.get("allow_none") and (not t["candidates"] or rng.random() < 0.4) else {"player": rng.choice(t["candidates"]), "character": rng.choice(t["options"])["id"]}
             elif k == "decoy":
                 r = t["options"][0]
             else:
@@ -310,7 +310,7 @@ def test_zombuul_fakes_first_death():
     other = by(g, "gambler")
     assert {p["id"]: p["alive"] for p in g.view_for(other.id)["players"]}[z.id] is False
     assert not any(t["key"] == "zombuul" for t in z.tasks)  # someone died today
-    night(g, {"exorcist": [by(g, "sailor").id], "gambler": {"player": z.id, "character": "zombuul"},
+    night(g, {"exorcist": [by(g, "sailor").id], "gambler": {"player": by(g, "sailor").id, "character": "sailor"},
               "innkeeper": [by(g, "sailor").id, by(g, "exorcist").id]})
     execute(g, z)
     assert not z.alive and g.winner == "good"
@@ -2304,10 +2304,9 @@ def test_night_flags_match_the_official_ability_wording():
     assert not bad, "\n".join(bad)
 
 
-# 官方《重要细节·一·规则特例》允许夜晚选择“任意玩家”时包含自己或已死亡玩家；
-# 但更新后的本项目规则明确要求恶魔只能选择存活玩家作为攻击目标。普卡的选择是
-# “中毒”，属于该项目规则明确豁免的非攻击能力，因此仍可选择已死亡玩家。
-_ANYONE_TARGETS = [
+# 官方《重要细节·一·规则特例》允许夜晚选择“任意玩家”时包含自己或已死亡玩家。
+# 本项目按产品规则收紧：普通主动技能只显示存活玩家；教授因复活机制另留死者例外。
+_ACTIVE_LIVING_TARGETS = [
     ("tb", "monk", "让僧侣选择除自己外的一名玩家。"),
     ("tb", "butler", "让管家选择一名玩家。（管家词条：「如果管家选择了一名已死亡玩家作为主人，"
                      "这种情况仍然适用。」）"),
@@ -2397,15 +2396,15 @@ def test_charged_po_task_is_absent_with_fewer_than_three_actual_players():
     assert g.edition.chars["po"].task(g.edition, g, po, False) is None
 
 
-@pytest.mark.parametrize("ed,cid,quote", _ANYONE_TARGETS)
-def test_night_choice_allows_a_dead_target(ed, cid, quote):
-    """官方说「任意一名玩家」的角色，候选名单里必须有已死亡的玩家。"""
+@pytest.mark.parametrize("ed,cid,quote", _ACTIVE_LIVING_TARGETS)
+def test_normal_active_choice_excludes_dead_targets(ed, cid, quote):
+    """普通主动技能按产品规则只显示存活玩家，即使官方允许选择死者。"""
     cands, dead_id = _night_candidates(ed, cid)
     assert cands is not None, f"{ed}/{cid} 的任务不是选人，核对不了"
-    assert dead_id in cands, (
-        f"{ed}/{cid}（{EDITIONS[ed].chars[cid].name}）的候选里没有已死亡的玩家。\n"
+    assert dead_id not in cands, (
+        f"{ed}/{cid}（{EDITIONS[ed].chars[cid].name}）的候选里有已死亡的玩家。\n"
         f"    官方运作方式：「{quote}」\n"
-        f"    官方《重要细节·一》：「在夜晚选择'任意玩家'，意思就是可以选择自己或是选择已死亡的玩家。」")
+        f"    官方虽允许选择死者，但本项目普通主动技能的产品规则要求只显示存活玩家。")
 
 
 @pytest.mark.parametrize("ed,cid,quote", _ALIVE_ONLY_TARGETS)
@@ -2543,7 +2542,7 @@ def test_saint_and_evil_twin_endings_are_official():
     """把官方点名的两种「被处决就结束」放在一起：圣徒与善良的双子。"""
     for edition, roles, key in (
         ("tb", ["saint", "empath", "monk", "washerwoman", "soldier", "poisoner", "imp"], "saint"),
-        ("snv", ["eviltwin", "oracle", "clockmaker", "dreamer", "juggler", "pithag", "fanggu"], "eviltwin"),
+        ("snv", ["eviltwin", "oracle", "clockmaker", "dreamer", "juggler", "mathematician", "fanggu"], "eviltwin"),
     ):
         g = rigged(roles, edition)
         night(g)
