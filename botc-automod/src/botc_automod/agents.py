@@ -58,6 +58,7 @@ DEFEND = "你被提名处决，为自己辩护。"
 HUNCH = 0.25
 
 Speak = Callable[..., None]   # speak(pid, reason, fallback, to=None)
+RequestDecision = Callable[["Game", "Player", str, dict], bool]
 
 
 def is_agent(p: Player) -> bool:
@@ -121,13 +122,15 @@ def _answer(game: Game, p: Player, t: dict, rng: random.Random):
     return True
 
 
-def _night(game: Game, now: float, rng: random.Random) -> bool:
+def _night(game: Game, now: float, rng: random.Random,
+           request_decision: RequestDecision | None = None) -> bool:
     changed = False
     for p in agents(game):
         task = next((t for t in p.tasks if not t["done"]), None)
         if task and rng.random() < ACT_CHANCE:
-            game.submit_task(p.id, task["id"], _answer(game, p, task, rng))
-            changed = True
+            if request_decision is None or not request_decision(game, p, "task", task):
+                game.submit_task(p.id, task["id"], _answer(game, p, task, rng))
+                changed = True
     return changed
 
 
@@ -184,7 +187,8 @@ def _payload(game: Game, p: Player, a: dict, rng: random.Random) -> dict:
     return {}
 
 
-def _day(game: Game, now: float, rng: random.Random, speak: Speak) -> bool:
+def _day(game: Game, now: float, rng: random.Random, speak: Speak,
+         request_decision: RequestDecision | None = None) -> bool:
     changed = False
     for p in agents(game):
         if rng.random() >= ACT_CHANCE:
@@ -205,6 +209,9 @@ def _day(game: Game, now: float, rng: random.Random, speak: Speak) -> bool:
                     continue
             if kind in ("statement", "question"):
                 continue   # Gossip and Artist need words: agents do not use them
+            if kind in ("target", "guesses") and request_decision is not None \
+                    and request_decision(game, p, "day", a):
+                continue
             game.day_action(p.id, key, _payload(game, p, a, rng))
             changed = True
         # Say who we are, once a day.
@@ -394,7 +401,8 @@ def urgent(reason: str) -> bool:
     return reason.endswith(ANSWER) or reason == DEFEND
 
 
-def act(game: Game, now: float, rng: random.Random | None = None, speak: Speak | None = None) -> bool:
+def act(game: Game, now: float, rng: random.Random | None = None, speak: Speak | None = None,
+        request_decision: RequestDecision | None = None) -> bool:
     """Let every agent act once if it wants to. Returns True when the game changed."""
     if not agents(game) or game.phase in ("lobby", "setup", "ended"):
         return False
@@ -403,9 +411,9 @@ def act(game: Game, now: float, rng: random.Random | None = None, speak: Speak |
     _heard(game, now, rng)
     if game.phase == "night":
         game.estate["agent_replies"] = []   # the town is asleep
-        return _night(game, now, rng)
+        return _night(game, now, rng, request_decision)
     changed = _replies(game, now, rng, speak)
-    changed |= _day(game, now, rng, speak)
+    changed |= _day(game, now, rng, speak, request_decision)
     changed |= _nominate(game, now, rng, speak)
     changed |= _defend_and_vote(game, now, rng, speak)
     return changed

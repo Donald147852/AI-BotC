@@ -20,6 +20,43 @@ def table(n_seats=8, edition="tb", mode="auto"):
     return g, host
 
 
+class ZeroRandom:
+    @staticmethod
+    def random():
+        return 0.0
+
+    @staticmethod
+    def choice(values):
+        return values[0]
+
+
+def test_night_decision_hook_defers_submission(monkeypatch):
+    g, _ = table()
+    p = agents.agents(g)[0]
+    task = {"id": "t1", "kind": "choose", "candidates": [x.id for x in g.seated()], "pick": 1}
+    p.tasks = [task | {"done": False}]
+    g.phase = "night"
+    calls = []
+    monkeypatch.setattr(agents, "ACT_CHANCE", 1)
+
+    assert agents._night(g, 1, random.Random(1), lambda *args: calls.append(args) or True) is False
+    assert calls and calls[0][2:] == ("task", p.tasks[0])
+    assert not p.tasks[0]["done"]
+
+
+def test_night_decision_hook_false_uses_existing_answer(monkeypatch):
+    g, _ = table()
+    p = agents.agents(g)[0]
+    task = {"id": "t1", "kind": "choose", "candidates": [x.id for x in g.seated()], "pick": 1}
+    p.tasks = [task | {"done": False}]
+    g.phase = "night"
+    monkeypatch.setattr(agents, "ACT_CHANCE", 1)
+
+    assert agents._night(g, 1, random.Random(1), lambda *args: False) is True
+    assert p.tasks[0]["done"]
+    assert p.tasks[0]["response"][0] in task["candidates"]
+
+
 def test_agent_recovers_when_nomination_was_saved_before_its_memory_marker(monkeypatch):
     """旧存档可能已记下提名、却还没写下 Agent 记忆；不能因此每 tick 重复提名。"""
     g, _ = table()
@@ -129,6 +166,73 @@ def test_agent_only_gets_slayer_action_from_real_working_slayer(monkeypatch):
     monkeypatch.setattr(g, "day_action", record)
     agents._day(g, 1, ZeroRandom(), lambda *args, **kwargs: None)
     assert calls == [(slayer.id, "slayer")]
+
+
+def test_day_decision_hook_defers_target_action(monkeypatch):
+    g, host = table()
+    g.phase, g.day = "day", 2
+    g.estate.update({"status": [], "used": {}, "abnormal": [], "claimed": {}})
+    host.role = host.shown = "chef"
+    host.alignment = g.edition.roles["chef"].team
+    bots = agents.agents(g)
+    for i, p in enumerate(bots):
+        role = "slayer" if i == 0 else "chef"
+        p.role = p.shown = role
+        p.alignment = g.edition.roles[role].team
+    slayer = bots[0]
+    action = next(a for a in g.edition.day_actions(g, slayer) if a["key"] == "slayer")
+    calls = []
+    submitted = []
+    monkeypatch.setattr(agents, "ACT_CHANCE", 1)
+    monkeypatch.setattr(agents, "_talk", lambda *args, **kwargs: False)
+    monkeypatch.setattr(g, "day_action", lambda *args: submitted.append(args))
+
+    assert agents._day(
+        g, 1, ZeroRandom(), lambda *args, **kwargs: None,
+        lambda game, p, kind, item: calls.append((p.id, kind, item)) or True,
+    ) is False
+    assert calls == [(slayer.id, "day", action)]
+    assert not submitted
+
+
+def test_day_decision_hook_false_uses_existing_payload(monkeypatch):
+    g, host = table()
+    g.phase, g.day = "day", 2
+    g.estate.update({"status": [], "used": {}, "abnormal": [], "claimed": {}})
+    host.role = host.shown = "chef"
+    host.alignment = g.edition.roles["chef"].team
+    bots = agents.agents(g)
+    for i, p in enumerate(bots):
+        role = "slayer" if i == 0 else "chef"
+        p.role = p.shown = role
+        p.alignment = g.edition.roles[role].team
+    submitted = []
+    monkeypatch.setattr(agents, "ACT_CHANCE", 1)
+    monkeypatch.setattr(agents, "_talk", lambda *args, **kwargs: False)
+    monkeypatch.setattr(g, "day_action", lambda *args: submitted.append(args))
+
+    assert agents._day(
+        g, 1, ZeroRandom(), lambda *args, **kwargs: None,
+        lambda *args: False,
+    ) is True
+    assert submitted and submitted[0][0:2] == (bots[0].id, "slayer")
+
+
+def test_act_passes_decision_hook_to_night(monkeypatch):
+    g, _ = table()
+    p = agents.agents(g)[0]
+    p.tasks = [{"id": "t1", "kind": "choose", "candidates": [x.id for x in g.seated()],
+                "pick": 1, "done": False}]
+    g.phase = "night"
+    calls = []
+    monkeypatch.setattr(agents, "ACT_CHANCE", 1)
+
+    assert agents.act(
+        g, 1, random.Random(1),
+        request_decision=lambda *args: calls.append(args) or True,
+    ) is False
+    assert calls and calls[0][1:] == (p, "task", p.tasks[0])
+    assert not p.tasks[0]["done"]
 
 
 def test_evil_agent_can_claim_after_all_townsfolk_claims_are_taken():

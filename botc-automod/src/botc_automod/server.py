@@ -16,7 +16,9 @@ import io
 import json
 import logging
 import os
+import random
 import re
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import asynccontextmanager
 from pathlib import Path
 
@@ -29,7 +31,7 @@ from starlette.routing import Mount, Route, WebSocketRoute
 from starlette.staticfiles import StaticFiles
 from starlette.websockets import WebSocket, WebSocketDisconnect, WebSocketDisconnected
 
-from . import agents, arcade, archive, helper, keywords, scares
+from . import agents, arcade, archive, helper, keywords, player_ai, scares
 from .editions import EDITIONS
 from .game import Game, GameError, NameTaken, Player, new_code
 
@@ -38,6 +40,8 @@ STATIC = Path(__file__).parent / "static"
 DATA = Path(os.environ.get("BOTC_DATA", Path.home() / ".local/share/botc-automod"))
 DEBUG = os.environ.get("BOTC_DEBUG") == "1"
 ARTIST_TIMEOUT = 45          # 提问模型的限时；测试里改小以免真等 45 秒
+DECISION_TIMEOUT = 12.0      # 单次主动技能决策的总限时（含排队）
+DECISION_CONCURRENCY = 2     # 同时最多几次模型决策，避免夜晚瞬间打满服务
 
 games: dict[str, Game] = {}
 ARTIST = None                 # the Artist's question translator, set by main() (see artist/)
@@ -255,7 +259,11 @@ async def ticker() -> None:
         for g in list(games.values()):
             try:
                 changed = g.tick()
-                changed |= agents.act(g, time.time(), speak=lambda pid, reason, text, to=None, g=g: agent_speak(g, pid, reason, text, to))
+                changed |= agents.act(
+                    g, time.time(),
+                    speak=lambda pid, reason, text, to=None, g=g: agent_speak(g, pid, reason, text, to),
+                    request_decision=request_decision,
+                )
                 if changed:
                     await broadcast(g)
             except Exception:
@@ -314,6 +322,137 @@ async def _agent_llm(g: Game, pid: str, reason: str, fallback: str, to: str | No
         return
     agents._post(g, pid, text or fallback, time.time(), to)
     await broadcast(g)
+
+
+# Structured active abilities use the same configured model as agent talk. Each
+# request is independent so a slow model never blocks the game ticker.
+_decisions = {"loop": None, "sem": None, "executor": None, "tasks": {}}
+
+
+def _decision_key(g: Game, p: Player, kind: str, item: dict) -> tuple:
+    return g.code, kind, p.id, item.get("id") or item.get("key")
+
+
+def _decision_current(g: Game, p: Player, kind: str, item: dict) -> bool:
+    if games.get(g.code) is not g or g.players.get(p.id) is not p:
+        return False
+    if kind == "task":
+        return g.phase == "night" and any(
+            t["id"] == item.get("id") and not t["done"] for t in p.tasks
+        )
+    return g.phase in agents.DAY_PHASES and any(
+        a["key"] == item.get("key") for a in g.edition.day_actions(g, p)
+    )
+
+
+def request_decision(g: Game, p: Player, kind: str, item: dict) -> bool:
+    """Ask the configured model for a structured choice; False means use fallback now."""
+    if CHAT is None or not _decision_current(g, p, kind, item):
+        return False
+    key = _decision_key(g, p, kind, item)
+    loop = asyncio.get_running_loop()
+    if _decisions["loop"] is not loop:
+        _decisions.update(
+            loop=loop,
+            sem=asyncio.Semaphore(DECISION_CONCURRENCY),
+            executor=ThreadPoolExecutor(
+                max_workers=DECISION_CONCURRENCY,
+                thread_name_prefix="botc-decision",
+            ),
+            tasks={},
+        )
+    tasks = _decisions["tasks"]
+    if key in tasks:
+        return True
+    task = loop.create_task(_run_decision(g, p, kind, item, key, CHAT, time.time()))
+    tasks[key] = task
+    task.add_done_callback(lambda done, tasks=tasks, key=key:
+                           tasks.pop(key, None) if tasks.get(key) is done else None)
+    return True
+
+
+def _fallback_decision(g: Game, p: Player, kind: str, item: dict):
+    rng = random.SystemRandom()
+    return agents._answer(g, p, item, rng) if kind == "task" else agents._payload(g, p, item, rng)
+
+
+async def _run_decision(g: Game, p: Player, kind: str, item: dict, key: tuple,
+                        model, since: float) -> None:
+    try:
+        payload = None
+        valid = False
+        try:
+            system, user = (player_ai.task_prompt(g, p, item) if kind == "task"
+                            else player_ai.day_prompt(g, p, item))
+
+            async def call_model():
+                sem = _decisions["sem"]
+                await sem.acquire()
+                loop = asyncio.get_running_loop()
+                try:
+                    future = _decisions["executor"].submit(model.chat, system, user)
+                except BaseException:
+                    sem.release()
+                    raise
+
+                def release(_):
+                    try:
+                        loop.call_soon_threadsafe(sem.release)
+                    except RuntimeError:
+                        pass
+
+                future.add_done_callback(release)
+                return await asyncio.wrap_future(future)
+
+            raw = await asyncio.wait_for(call_model(), timeout=DECISION_TIMEOUT)
+            data = player_ai.parse_choice(raw)
+            if data is not None:
+                valid, payload = (player_ai.validate_task(item, data) if kind == "task"
+                                  else player_ai.validate_day(g, item, data))
+                if not valid:
+                    payload = None
+        except TimeoutError:
+            log.warning("agent decision timed out for %s/%s after %.1fs", g.code, p.id, time.time() - since)
+        except Exception:
+            log.exception("agent decision failed for %s/%s", g.code, p.id)
+
+        if not valid:
+            if not _decision_current(g, p, kind, item):
+                return
+            payload = _fallback_decision(g, p, kind, item)
+
+        try:
+            applied = _apply_decision(g, p, kind, item, payload)
+        except Exception:
+            log.exception("agent decision submit failed for %s/%s", g.code, p.id)
+            if not _decision_current(g, p, kind, item):
+                return
+            try:
+                applied = _apply_decision(g, p, kind, item, _fallback_decision(g, p, kind, item))
+            except Exception:
+                log.exception("agent decision fallback failed for %s/%s", g.code, p.id)
+                return
+        if applied:
+            try:
+                await broadcast(g)
+            except Exception:
+                log.exception("agent decision broadcast failed for %s/%s", g.code, p.id)
+    finally:
+        tasks = _decisions["tasks"]
+        if tasks.get(key) is asyncio.current_task():
+            tasks.pop(key, None)
+
+
+def _apply_decision(g: Game, p: Player, kind: str, item: dict, data: object) -> bool:
+    if not _decision_current(g, p, kind, item):
+        return False
+    if kind == "task":
+        task = next(t for t in p.tasks if t["id"] == item["id"] and not t["done"])
+        g.submit_task(p.id, task["id"], data)
+        return True
+    action = next(a for a in g.edition.day_actions(g, p) if a["key"] == item["key"])
+    g.day_action(p.id, action["key"], data)
+    return True
 
 
 async def heartbeat() -> None:
