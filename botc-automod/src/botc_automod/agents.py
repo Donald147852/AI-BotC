@@ -179,7 +179,7 @@ def _payload(game: Game, p: Player, a: dict, rng: random.Random) -> dict:
     alive = [x.id for x in game.seated() if game.living(x) and x is not p]
     roles = list(game.edition.roles)
     if a["kind"] == "target":
-        cands = a.get("candidates") or alive
+        cands = a["candidates"] if "candidates" in a else alive
         if _evil(game, p):
             cands = [c for c in cands if not _evil(game, game.p(c))] or cands
         if a.get("allow_none") and (not cands or rng.random() < 0.15):

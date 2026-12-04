@@ -281,6 +281,33 @@ def test_optional_tasks_pass_when_there_are_not_enough_candidates():
     assert agents._payload(g, p, day_action, random.Random(1)) == {"target": None}
 
 
+class PickFirstRandom:
+    @staticmethod
+    def random():
+        return 1.0
+
+    @staticmethod
+    def choice(values):
+        return values[0]
+
+
+def test_optional_day_target_with_explicit_empty_candidates_passes_deterministically():
+    g, p = table()
+    p.role = p.shown = "washerwoman"
+    g.phase = "day"
+    day_action = {"kind": "target", "candidates": [], "allow_none": True}
+    assert agents._payload(g, p, day_action, PickFirstRandom()) == {"target": None}
+
+
+def test_day_target_without_candidates_key_still_uses_living_players():
+    g, p = table()
+    p.role = p.shown = "washerwoman"
+    g.phase = "day"
+    expected = next(x.id for x in g.seated() if g.living(x) and x is not p)
+    assert agents._payload(g, p, {"kind": "target", "allow_none": True}, PickFirstRandom()) == \
+        {"target": expected}
+
+
 class Clock:
     def __init__(self, t):
         self.t = t

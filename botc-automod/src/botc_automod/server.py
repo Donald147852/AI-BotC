@@ -1098,6 +1098,11 @@ async def narrator_chat(ws: WebSocket, g: Game, p: Player, text: str) -> None:
     except Exception:
         log.exception("narrator chat failed")
         answer = None
+    # 模型调用跨过了 await：期间房间可能已暂停/删除，玩家也可能已离开。
+    # 迟到回答必须丢弃，否则 broadcast() 会把旧对象重新写回 running/。
+    if (games.get(g.code) is not g or g.players.get(p.id) is not p
+            or not helper.can_chat(g, p)):
+        return
     # safe_answer throws away anything that names a player or sounds like a verdict;
     # the model knows no secrets, so such an answer would be invented.
     g.narrator_turn(p.id, text, answer or "这个我说不了。换个问法试试？")

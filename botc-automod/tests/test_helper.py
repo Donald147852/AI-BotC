@@ -2,6 +2,7 @@
 
 import asyncio
 import random
+import threading
 
 import pytest
 from test_editions import answer, rigged
@@ -142,6 +143,21 @@ class RecordingModel:
         return self.reply
 
 
+class BlockingModel(RecordingModel):
+    """把外部模型调用卡住，让测试在真实 await 边界暂停或删除房间。"""
+
+    def __init__(self):
+        super().__init__()
+        self.started = threading.Event()
+        self.release = threading.Event()
+
+    def chat(self, system, user, history=None):
+        self.started.set()
+        if not self.release.wait(5):
+            raise TimeoutError("test did not release the model")
+        return super().chat(system, user, history)
+
+
 class FakeWS:
     def __init__(self):
         self.sent = []
@@ -160,6 +176,9 @@ def talkative(monkeypatch):
         monkeypatch.setattr(server, "CHAT", model)
         monkeypatch.setattr(server, "NARRATOR_GAP", 0)
         monkeypatch.setattr(server, "_narrator_last", {})
+        # 这些测试直接调用 handler，模拟它进入 ws_endpoint 前已经完成的房间登记。
+        monkeypatch.setattr(server, "games", {})
+        monkeypatch.setitem(server.games, g.code, g)
         return g, ps, model
     return make
 
@@ -190,6 +209,37 @@ def test_narrator_chat_rejects_missing_model_without_calling_it(talkative):
     assert not model.calls
     assert ws.sent[-1]["type"] == "error"
     assert "没法和你聊天" in ws.sent[-1]["message"]
+
+
+@pytest.mark.parametrize("remove", ["pause", "drop"])
+def test_late_narrator_reply_does_not_recreate_a_removed_room(talkative, monkeypatch, remove):
+    """模型等待期间房间被移走，迟到回答不能修改对象或重新写回 running/。"""
+    g, ps, _ = talkative()
+    from botc_automod import archive
+
+    me = ps[1]
+    model = BlockingModel()
+    monkeypatch.setattr(server, "CHAT", model)
+    server.save(g)
+    before = {p.name for p in archive.folder(server.DATA, "running").glob("*.md")}
+    assert before
+
+    async def scenario():
+        reply = asyncio.create_task(server.narrator_chat(FakeWS(), g, me, "你好"))
+        assert await asyncio.to_thread(model.started.wait, 2)
+        if remove == "pause":
+            await server.pause_game(g)
+        else:
+            await server.drop_game(g)
+        paused = {p.name for p in archive.folder(server.DATA, "paused").glob("*.md")}
+        model.release.set()
+        await reply
+        assert g.code not in server.games
+        assert g.narrator_log(me.id) == []
+        assert {p.name for p in archive.folder(server.DATA, "running").glob("*.md")} == set()
+        assert {p.name for p in archive.folder(server.DATA, "paused").glob("*.md")} == paused
+
+    asyncio.run(scenario())
 
 
 def test_small_talk_has_no_daily_counter(talkative):
